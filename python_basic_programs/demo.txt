@@ -1,0 +1,5 @@
+Line 1: Updated first line!
+Line 2: Python File Operations.
+Line 3: Writing to a file.
+Line 4: Appended line.
+Line 5: Another appended line.
