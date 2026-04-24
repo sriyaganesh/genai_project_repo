@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import STTMTable from './components/STTMTable';
 import STTMForm from './components/STTMForm';
 import FilterBar from './components/FilterBar';
+import ExecutePanel from './components/ExecutePanel';
 
 const API = '/api';
 
@@ -10,7 +11,8 @@ export default function App() {
   const [stats, setStats] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [showForm, setShowForm] = useState(false);
+  const [showForm,    setShowForm]    = useState(false);
+  const [showExecute, setShowExecute] = useState(false);
   const [editingMapping, setEditingMapping] = useState(null);
   const [filters, setFilters] = useState({ search: '', mapping_type: '', status: '' });
   const [toast, setToast] = useState(null);
@@ -178,6 +180,7 @@ export default function App() {
           onAddNew={handleAddNew}
           onExport={handleExport}
           onImport={handleImport}
+          onExecute={() => setShowExecute(true)}
         />
 
         {loading ? (
@@ -203,6 +206,15 @@ export default function App() {
           mapping={editingMapping}
           onSave={handleSave}
           onClose={() => setShowForm(false)}
+        />
+      )}
+
+      {/* Execute panel */}
+      {showExecute && (
+        <ExecutePanel
+          mappings={mappings}
+          onClose={() => setShowExecute(false)}
+          onNotify={notify}
         />
       )}
     </div>

@@ -3,6 +3,7 @@ from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime
 import pandas as pd
+import sqlite3
 import io
 import os
 
@@ -51,6 +52,124 @@ class STTMMapping(db.Model):
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
         }
+
+
+class ExecutionLog(db.Model):
+    __tablename__ = 'execution_logs'
+
+    id             = db.Column(db.Integer, primary_key=True)
+    action         = db.Column(db.String(50))   # create_tables | data_load
+    target_table   = db.Column(db.String(200))
+    status         = db.Column(db.String(20))   # success | failed
+    sql_executed   = db.Column(db.Text)
+    rows_affected  = db.Column(db.Integer, default=0)
+    error_message  = db.Column(db.Text)
+    executed_at    = db.Column(db.DateTime, default=datetime.utcnow)
+
+    def to_dict(self):
+        return {
+            'id':            self.id,
+            'action':        self.action,
+            'target_table':  self.target_table,
+            'status':        self.status,
+            'sql_executed':  self.sql_executed,
+            'rows_affected': self.rows_affected,
+            'error_message': self.error_message,
+            'executed_at':   self.executed_at.isoformat() if self.executed_at else None,
+        }
+
+
+# ── SQL generation helpers ────────────────────────────────────
+
+DATA_TYPE_MAP = {
+    'VARCHAR':   'VARCHAR(255)',     'VARCHAR2':  'VARCHAR(255)',
+    'NVARCHAR':  'NVARCHAR(255)',    'CHAR':      'CHAR(50)',
+    'TEXT':      'TEXT',            'CLOB':      'TEXT',
+    'INT':       'INTEGER',         'INTEGER':   'INTEGER',
+    'BIGINT':    'BIGINT',          'SMALLINT':  'SMALLINT',
+    'DECIMAL':   'DECIMAL(18,4)',   'NUMERIC':   'NUMERIC(18,4)',
+    'NUMBER':    'NUMBER(18,4)',
+    'FLOAT':     'FLOAT',           'DOUBLE':    'DOUBLE PRECISION',
+    'REAL':      'REAL',
+    'DATE':      'DATE',            'DATETIME':  'DATETIME',
+    'TIMESTAMP': 'TIMESTAMP',
+    'BOOLEAN':   'BOOLEAN',
+    'BLOB':      'BLOB',
+}
+
+
+def build_create_table_sql(table_name, mappings):
+    lines = []
+    for m in mappings:
+        dt       = (m.target_data_type or '').upper().strip()
+        sql_type = DATA_TYPE_MAP.get(dt, 'TEXT')
+        lines.append(f'    {m.target_attribute_name}  {sql_type}')
+    cols = ',\n'.join(lines)
+    return f'CREATE TABLE IF NOT EXISTS {table_name} (\n{cols}\n);'
+
+
+def build_insert_select_sql(table_name, mappings):
+    target_cols  = []
+    select_exprs = []
+    source_tables = []
+
+    for m in mappings:
+        if not m.target_attribute_name:
+            continue
+        target_cols.append(m.target_attribute_name)
+
+        mt     = (m.mapping_type   or 'Direct').strip()
+        logic  = (m.mapping_logic  or '').strip()
+        src_tbl = (m.source_table_name  or '').strip()
+        src_col = (m.source_attribute_name or '').strip()
+
+        if mt == 'Direct':
+            if src_tbl and src_col:
+                if src_tbl not in source_tables:
+                    source_tables.append(src_tbl)
+                select_exprs.append(f'{src_tbl}.{src_col}')
+            elif logic:
+                select_exprs.append(logic)
+            else:
+                select_exprs.append('NULL')
+
+        elif mt in ('Expression', 'Derived', 'Transformation'):
+            if logic:
+                if src_tbl and src_tbl not in source_tables:
+                    source_tables.append(src_tbl)
+                select_exprs.append(logic)
+            else:
+                select_exprs.append('NULL')
+
+        elif mt in ('Constant', 'Hardcoded'):
+            if logic:
+                try:
+                    float(logic)
+                    select_exprs.append(logic)
+                except ValueError:
+                    select_exprs.append(f"'{logic}'")
+            else:
+                select_exprs.append('NULL')
+
+        elif mt == 'Lookup':
+            if src_tbl and src_tbl not in source_tables:
+                source_tables.append(src_tbl)
+            select_exprs.append(logic if logic else 'NULL')
+
+        else:
+            select_exprs.append(logic if logic else 'NULL')
+
+    if not target_cols:
+        return f'-- No active column mappings for {table_name}'
+
+    tc_sql  = ',\n    '.join(target_cols)
+    se_sql  = ',\n    '.join(select_exprs)
+    frm_sql = '\nFROM ' + '\nJOIN '.join(source_tables) if source_tables else ''
+
+    return (
+        f'INSERT INTO {table_name} (\n    {tc_sql}\n)'
+        f'\nSELECT\n    {se_sql}{frm_sql};'
+    )
 
 
 with app.app_context():
@@ -262,6 +381,111 @@ def get_stats():
         'source_tables': source_tables,
         'by_mapping_type': {mt: cnt for mt, cnt in mapping_types},
     })
+
+
+# ── Execute: preview SQL ──────────────────────────────────────
+
+@app.route('/api/execute/preview', methods=['POST'])
+def execute_preview():
+    data        = request.json or {}
+    action      = data.get('action', 'create_tables')
+    table_names = data.get('tables', [])
+
+    query = STTMMapping.query.filter_by(status='Active')
+    if table_names:
+        query = query.filter(STTMMapping.target_table_name.in_(table_names))
+    mappings = query.order_by(
+        STTMMapping.target_table_name, STTMMapping.target_attribute_name
+    ).all()
+
+    grouped = {}
+    for m in mappings:
+        grouped.setdefault(m.target_table_name, []).append(m)
+
+    results = []
+    for tbl in sorted(grouped):
+        cols = grouped[tbl]
+        sql  = (build_create_table_sql(tbl, cols)
+                if action == 'create_tables'
+                else build_insert_select_sql(tbl, cols))
+        results.append({'table': tbl, 'sql': sql, 'column_count': len(cols)})
+
+    return jsonify(results)
+
+
+# ── Execute: run SQL against execution.db ────────────────────
+
+@app.route('/api/execute/run', methods=['POST'])
+def execute_run():
+    data        = request.json or {}
+    action      = data.get('action', 'create_tables')
+    table_names = data.get('tables', [])
+
+    query = STTMMapping.query.filter_by(status='Active')
+    if table_names:
+        query = query.filter(STTMMapping.target_table_name.in_(table_names))
+    mappings = query.order_by(
+        STTMMapping.target_table_name, STTMMapping.target_attribute_name
+    ).all()
+
+    grouped = {}
+    for m in mappings:
+        grouped.setdefault(m.target_table_name, []).append(m)
+
+    exec_db_path = os.path.join(BASE_DIR, 'execution.db')
+    conn   = sqlite3.connect(exec_db_path)
+    cursor = conn.cursor()
+
+    results = []
+    for tbl in sorted(grouped):
+        cols = grouped[tbl]
+        sql  = (build_create_table_sql(tbl, cols)
+                if action == 'create_tables'
+                else build_insert_select_sql(tbl, cols))
+
+        status       = 'success'
+        error_msg    = None
+        rows_affected = 0
+
+        try:
+            cursor.execute(sql)
+            conn.commit()
+            rows_affected = max(cursor.rowcount, 0)
+        except Exception as exc:
+            status    = 'failed'
+            error_msg = str(exc)
+            conn.rollback()
+
+        log = ExecutionLog(
+            action=action,
+            target_table=tbl,
+            status=status,
+            sql_executed=sql,
+            rows_affected=rows_affected,
+            error_message=error_msg,
+        )
+        db.session.add(log)
+        results.append({
+            'table':         tbl,
+            'status':        status,
+            'sql':           sql,
+            'rows_affected': rows_affected,
+            'error':         error_msg,
+        })
+
+    conn.close()
+    db.session.commit()
+    return jsonify(results)
+
+
+# ── Execute: logs ─────────────────────────────────────────────
+
+@app.route('/api/execute/logs', methods=['GET'])
+def get_execution_logs():
+    logs = (ExecutionLog.query
+            .order_by(ExecutionLog.executed_at.desc())
+            .limit(200).all())
+    return jsonify([l.to_dict() for l in logs])
 
 
 if __name__ == '__main__':

@@ -3,7 +3,7 @@ import React, { useRef } from 'react';
 const MAPPING_TYPES = ['Direct', 'Derived', 'Lookup', 'Constant', 'Expression', 'Transformation', 'Hardcoded'];
 const STATUSES = ['Active', 'Draft', 'Deprecated'];
 
-export default function FilterBar({ filters, onFilterChange, onAddNew, onExport, onImport }) {
+export default function FilterBar({ filters, onFilterChange, onAddNew, onExport, onImport, onExecute }) {
   const fileRef = useRef(null);
 
   const set = (key, value) => onFilterChange(prev => ({ ...prev, [key]: value }));
@@ -78,6 +78,15 @@ export default function FilterBar({ filters, onFilterChange, onAddNew, onExport,
         title="Export to Excel"
       >
         📤 Export
+      </button>
+
+      {/* Execute */}
+      <button
+        className="btn btn-execute"
+        onClick={onExecute}
+        title="Create tables or load data from STTM"
+      >
+        ⚡ Execute
       </button>
 
       {/* Add New */}
