@@ -217,7 +217,7 @@ body {
   color: #374151;
   cursor: help;
 }
-.sttm-table td.actions { white-space: nowrap; width: 90px; }
+.sttm-table td.actions { white-space: nowrap; width: 126px; }
 
 /* ─── Badges ───────────────────────────────────────────────── */
 .badge {

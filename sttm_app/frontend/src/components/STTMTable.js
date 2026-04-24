@@ -37,10 +37,32 @@ function truncate(str, max = 80) {
   return str.length > max ? str.slice(0, max) + '…' : str;
 }
 
+const COPY_FIELDS = [
+  'target_table_name', 'target_attribute_name', 'target_data_type',
+  'source_table_name', 'source_attribute_name', 'source_data_type',
+  'mapping_type', 'mapping_logic', 'transformation', 'notes', 'status',
+];
+
+const COPY_HEADERS = [
+  'Target_Table_Name', 'Target_Attribute_Name', 'Target_Data_Type',
+  'Source_Table_Name', 'Source_Attribute_Name', 'Source_Data_Type',
+  'Mapping_Type', 'Mapping_Logic', 'Transformation', 'Notes', 'Status',
+];
+
 export default function STTMTable({ mappings, onEdit, onDelete }) {
-  const [sort, setSort]       = useState({ key: 'target_table_name', dir: 'asc' });
-  const [page, setPage]       = useState(1);
+  const [sort, setSort]         = useState({ key: 'target_table_name', dir: 'asc' });
+  const [page, setPage]         = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [copiedId, setCopiedId] = useState(null);
+
+  const handleCopy = (m) => {
+    const headerRow = COPY_HEADERS.join('\t');
+    const valueRow  = COPY_FIELDS.map(f => (m[f] || '').toString().replace(/\t/g, ' ')).join('\t');
+    navigator.clipboard.writeText(`${headerRow}\n${valueRow}`).then(() => {
+      setCopiedId(m.id);
+      setTimeout(() => setCopiedId(null), 1800);
+    });
+  };
 
   const handleSort = (key) => {
     setSort(prev =>
@@ -123,7 +145,7 @@ export default function STTMTable({ mappings, onEdit, onDelete }) {
                   {col.label} <SortIcon col={col} />
                 </th>
               ))}
-              <th style={{ width: 90, textAlign: 'center' }}>Actions</th>
+              <th style={{ width: 126, textAlign: 'center' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -176,6 +198,18 @@ export default function STTMTable({ mappings, onEdit, onDelete }) {
                     </span>
                   </td>
                   <td className="actions">
+                    <button
+                      className="btn btn-sm btn-icon"
+                      onClick={() => handleCopy(m)}
+                      title="Copy row to clipboard (paste into Excel)"
+                      style={
+                        copiedId === m.id
+                          ? { background: '#dcfce7', color: '#15803d', border: '1px solid #86efac', marginRight: 4 }
+                          : { background: '#f0fdf4', color: '#15803d', border: '1px solid #bbf7d0', marginRight: 4 }
+                      }
+                    >
+                      {copiedId === m.id ? '✓' : '⎘'}
+                    </button>
                     <button
                       className="btn btn-outline btn-sm btn-icon"
                       onClick={() => onEdit(m)}

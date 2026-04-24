@@ -82,8 +82,24 @@ export default function App() {
     } catch (err) { notify(err.message, 'error'); }
   };
 
-  const handleExport = () => {
-    window.open(`${API}/mappings/export`, '_blank');
+  const handleExport = async () => {
+    try {
+      notify('Preparing download…', 'info');
+      const res = await fetch(`${API}/mappings/export`);
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement('a');
+      a.href     = url;
+      a.download = 'STTM_Mappings.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      notify('Downloaded STTM_Mappings.xlsx');
+    } catch (err) {
+      notify(err.message, 'error');
+    }
   };
 
   const handleImport = async (file) => {
