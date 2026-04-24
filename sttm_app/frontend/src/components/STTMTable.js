@@ -19,23 +19,17 @@ const STATUS_CLASS = {
 };
 
 const DETAIL_COLS = [
-  { key: 'target_attribute_name', label: 'Target Attribute', sortable: true },
-  { key: 'target_data_type',      label: 'Target DType',     sortable: false },
-  { key: 'source_table_name',     label: 'Source Table',     sortable: true },
-  { key: 'source_attribute_name', label: 'Source Attribute', sortable: true },
-  { key: 'source_data_type',      label: 'Source DType',     sortable: false },
-  { key: 'mapping_type',          label: 'Mapping Type',     sortable: true },
-  { key: 'mapping_logic',         label: 'Mapping Logic',    sortable: false },
-  { key: 'transformation',        label: 'Transformation',   sortable: false },
-  { key: 'notes',                 label: 'Notes',            sortable: false },
-  { key: 'status',                label: 'Status',           sortable: true },
+  { key: 'target_attribute_name', label: 'Target Attribute' },
+  { key: 'target_data_type',      label: 'Target DType'     },
+  { key: 'source_table_name',     label: 'Source Table'     },
+  { key: 'source_attribute_name', label: 'Source Attribute' },
+  { key: 'source_data_type',      label: 'Source DType'     },
+  { key: 'mapping_type',          label: 'Mapping Type'     },
+  { key: 'mapping_logic',         label: 'Mapping Logic'    },
+  { key: 'transformation',        label: 'Transformation'   },
+  { key: 'notes',                 label: 'Notes'            },
+  { key: 'status',                label: 'Status'           },
 ];
-
-function SortIcon({ sortState, col }) {
-  if (!col.sortable) return null;
-  if (sortState.key !== col.key) return <span className="sort-icon">⇅</span>;
-  return <span className="sort-icon">{sortState.dir === 'asc' ? '↑' : '↓'}</span>;
-}
 
 function Pagination({ current, total, count, pageSize, onPage }) {
   if (count === 0) return null;
@@ -76,15 +70,9 @@ function Pagination({ current, total, count, pageSize, onPage }) {
 
 export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
   const [selectedTable, setSelectedTable] = useState(null);
-
-  // Summary view state
-  const [summarySort, setSummarySort] = useState({ key: 'target_table_name', dir: 'asc' });
-  const [summaryPage, setSummaryPage]   = useState(1);
-
-  // Detail view state
-  const [detailSort, setDetailSort]   = useState({ key: 'target_attribute_name', dir: 'asc' });
-  const [detailPage, setDetailPage]   = useState(1);
-  const [pageSize,   setPageSize]     = useState(25);
+  const [summaryPage, setSummaryPage] = useState(1);
+  const [detailPage,  setDetailPage]  = useState(1);
+  const [pageSize,    setPageSize]    = useState(25);
 
   // If the selected table disappears from filtered data, return to summary
   useEffect(() => {
@@ -93,8 +81,8 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
     }
   }, [mappings, selectedTable]);
 
-  // ── Group mappings by target table ────────────────────────────
-  const grouped = useMemo(() => {
+  // ── Group mappings by target table (alphabetical) ─────────────
+  const groups = useMemo(() => {
     const map = {};
     mappings.forEach(m => {
       const tbl = m.target_table_name || '(no table)';
@@ -109,49 +97,25 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
       }
       map[tbl].count++;
       if (m.source_table_name) map[tbl].source_tables.add(m.source_table_name);
-      if (m.mapping_type) map[tbl].mapping_types.add(m.mapping_type);
+      if (m.mapping_type)      map[tbl].mapping_types.add(m.mapping_type);
       const s = m.status || 'Active';
       map[tbl].statuses[s] = (map[tbl].statuses[s] || 0) + 1;
     });
-    return Object.values(map);
+    return Object.values(map).sort((a, b) =>
+      a.target_table_name.toLowerCase().localeCompare(b.target_table_name.toLowerCase())
+    );
   }, [mappings]);
 
-  const sortedGroups = useMemo(() => {
-    const data = [...grouped];
-    data.sort((a, b) => {
-      let av, bv;
-      if (summarySort.key === 'count') {
-        av = a.count; bv = b.count;
-      } else if (summarySort.key === 'source_count') {
-        av = a.source_tables.size; bv = b.source_tables.size;
-      } else {
-        av = a.target_table_name.toLowerCase();
-        bv = b.target_table_name.toLowerCase();
-      }
-      if (av < bv) return summarySort.dir === 'asc' ? -1 :  1;
-      if (av > bv) return summarySort.dir === 'asc' ?  1 : -1;
-      return 0;
-    });
-    return data;
-  }, [grouped, summarySort]);
-
-  // ── Detail data (sorted) ──────────────────────────────────────
+  // ── Detail rows for selected table (insertion order from API) ──
   const detailData = useMemo(() => {
     if (!selectedTable) return [];
-    const rows = mappings.filter(m => m.target_table_name === selectedTable);
-    return [...rows].sort((a, b) => {
-      const av = (a[detailSort.key] || '').toString().toLowerCase();
-      const bv = (b[detailSort.key] || '').toString().toLowerCase();
-      if (av < bv) return detailSort.dir === 'asc' ? -1 :  1;
-      if (av > bv) return detailSort.dir === 'asc' ?  1 : -1;
-      return 0;
-    });
-  }, [mappings, selectedTable, detailSort]);
+    return mappings.filter(m => m.target_table_name === selectedTable);
+  }, [mappings, selectedTable]);
 
   // ── Pagination slices ─────────────────────────────────────────
-  const totalSummaryPages = Math.max(1, Math.ceil(sortedGroups.length / pageSize));
+  const totalSummaryPages = Math.max(1, Math.ceil(groups.length / pageSize));
   const safeSummaryPage   = Math.min(summaryPage, totalSummaryPages);
-  const summaryPageData   = sortedGroups.slice((safeSummaryPage - 1) * pageSize, safeSummaryPage * pageSize);
+  const summaryPageData   = groups.slice((safeSummaryPage - 1) * pageSize, safeSummaryPage * pageSize);
 
   const totalDetailPages  = Math.max(1, Math.ceil(detailData.length / pageSize));
   const safeDetailPage    = Math.min(detailPage, totalDetailPages);
@@ -163,27 +127,13 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
   // SUMMARY VIEW — one row per target table
   // ────────────────────────────────────────────────────────────
   if (!selectedTable) {
-    const handleSummarySort = (key) => {
-      setSummarySort(prev => prev.key === key
-        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-        : { key, dir: 'asc' });
-      setSummaryPage(1);
-    };
-
-    const summaryCol = (key, label) => ({
-      onClick: () => handleSummarySort(key),
-      className: summarySort.key === key ? 'sorted' : '',
-      style: { cursor: 'pointer' },
-      children: <>{label} <SortIcon sortState={summarySort} col={{ key, sortable: true }} /></>,
-    });
-
     return (
       <div className="table-card">
         <div className="table-header-row">
           <span className="table-title">
             Target Tables
             <span className="row-count">
-              ({sortedGroups.length} {sortedGroups.length === 1 ? 'table' : 'tables'}, {mappings.length} mappings)
+              ({groups.length} {groups.length === 1 ? 'table' : 'tables'}, {mappings.length} mappings)
             </span>
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -203,9 +153,9 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
             <thead>
               <tr>
                 <th style={{ width: 40 }}>#</th>
-                <th {...summaryCol('target_table_name', 'Target Table Name')} style={{ cursor: 'pointer', minWidth: 240 }} />
-                <th {...summaryCol('count', '# Mappings')} style={{ cursor: 'pointer', width: 120, textAlign: 'center' }} />
-                <th {...summaryCol('source_count', 'Source Tables')} style={{ cursor: 'pointer', width: 130, textAlign: 'center' }} />
+                <th style={{ minWidth: 240 }}>Target Table Name</th>
+                <th style={{ width: 120, textAlign: 'center' }}># Mappings</th>
+                <th style={{ width: 130, textAlign: 'center' }}>Source Tables</th>
                 <th style={{ minWidth: 220 }}>Mapping Types</th>
                 <th style={{ minWidth: 180 }}>Status Breakdown</th>
                 <th style={{ width: 110, textAlign: 'center' }}>Action</th>
@@ -224,7 +174,11 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
                 </tr>
               ) : (
                 summaryPageData.map((g, idx) => (
-                  <tr key={g.target_table_name} className="row-clickable" onClick={() => openTable(g.target_table_name)}>
+                  <tr
+                    key={g.target_table_name}
+                    className="row-clickable"
+                    onClick={() => openTable(g.target_table_name)}
+                  >
                     <td className="number">{(safeSummaryPage - 1) * pageSize + idx + 1}</td>
                     <td>
                       <span className="tbl-name-link">
@@ -255,7 +209,10 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
                       </div>
                     </td>
                     <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-                      <button className="btn btn-primary btn-sm" onClick={() => openTable(g.target_table_name)}>
+                      <button
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openTable(g.target_table_name)}
+                      >
                         View →
                       </button>
                     </td>
@@ -269,7 +226,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
         <Pagination
           current={safeSummaryPage}
           total={totalSummaryPages}
-          count={sortedGroups.length}
+          count={groups.length}
           pageSize={pageSize}
           onPage={setSummaryPage}
         />
@@ -280,16 +237,8 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
   // ────────────────────────────────────────────────────────────
   // DETAIL VIEW — mappings for the selected target table
   // ────────────────────────────────────────────────────────────
-  const handleDetailSort = (key) => {
-    setDetailSort(prev => prev.key === key
-      ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-      : { key, dir: 'asc' });
-    setDetailPage(1);
-  };
-
   return (
     <div className="table-card">
-      {/* Breadcrumb header */}
       <div className="detail-header">
         <div className="detail-breadcrumb">
           <button className="btn btn-outline btn-sm" onClick={() => setSelectedTable(null)}>
@@ -297,7 +246,9 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
           </button>
           <span className="breadcrumb-sep">›</span>
           <span className="breadcrumb-table">⬜ {selectedTable}</span>
-          <span className="row-count">({detailData.length} {detailData.length === 1 ? 'mapping' : 'mappings'})</span>
+          <span className="row-count">
+            ({detailData.length} {detailData.length === 1 ? 'mapping' : 'mappings'})
+          </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: '.8rem', color: '#64748b' }}>Rows per page:</span>
@@ -317,14 +268,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
             <tr>
               <th style={{ width: 40 }}>#</th>
               {DETAIL_COLS.map(col => (
-                <th
-                  key={col.key}
-                  className={detailSort.key === col.key ? 'sorted' : ''}
-                  onClick={() => col.sortable && handleDetailSort(col.key)}
-                  style={{ cursor: col.sortable ? 'pointer' : 'default' }}
-                >
-                  {col.label} <SortIcon sortState={detailSort} col={col} />
-                </th>
+                <th key={col.key}>{col.label}</th>
               ))}
               <th style={{ width: 126, textAlign: 'center' }}>Actions</th>
             </tr>

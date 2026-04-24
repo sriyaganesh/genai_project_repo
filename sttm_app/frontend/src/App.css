@@ -188,10 +188,7 @@ body {
   top: 0;
   z-index: 1;
 }
-.sttm-table th:hover { background: #f1f5f9; color: #1e293b; }
-.sttm-table th .sort-icon { margin-left: 4px; opacity: .5; font-size: .7rem; }
-.sttm-table th.sorted { color: #1d4ed8; }
-.sttm-table th.sorted .sort-icon { opacity: 1; }
+.sttm-table th:hover { background: #f1f5f9; }
 
 .sttm-table td {
   padding: 9px 12px;
