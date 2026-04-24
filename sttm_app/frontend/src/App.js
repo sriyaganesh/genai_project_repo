@@ -1,0 +1,178 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import STTMTable from './components/STTMTable';
+import STTMForm from './components/STTMForm';
+import FilterBar from './components/FilterBar';
+
+const API = '/api';
+
+export default function App() {
+  const [mappings, setMappings] = useState([]);
+  const [stats, setStats] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [editingMapping, setEditingMapping] = useState(null);
+  const [filters, setFilters] = useState({ search: '', mapping_type: '', status: '' });
+  const [toast, setToast] = useState(null);
+
+  const notify = (message, type = 'success') => {
+    setToast({ message, type });
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const fetchStats = useCallback(async () => {
+    try {
+      const res = await fetch(`${API}/stats`);
+      if (res.ok) setStats(await res.json());
+    } catch (_) {}
+  }, []);
+
+  const fetchMappings = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (filters.search)       params.append('search', filters.search);
+      if (filters.mapping_type) params.append('mapping_type', filters.mapping_type);
+      if (filters.status)       params.append('status', filters.status);
+
+      const res = await fetch(`${API}/mappings?${params}`);
+      if (!res.ok) throw new Error(`Server error: ${res.status}`);
+      setMappings(await res.json());
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [filters]);
+
+  useEffect(() => { fetchMappings(); fetchStats(); }, [fetchMappings, fetchStats]);
+
+  const handleAddNew = () => { setEditingMapping(null); setShowForm(true); };
+  const handleEdit   = (m)  => { setEditingMapping(m);    setShowForm(true); };
+
+  const handleDelete = async (id) => {
+    if (!window.confirm('Delete this mapping?')) return;
+    try {
+      const res = await fetch(`${API}/mappings/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Delete failed');
+      notify('Mapping deleted');
+      fetchMappings();
+      fetchStats();
+    } catch (err) { notify(err.message, 'error'); }
+  };
+
+  const handleSave = async (formData) => {
+    try {
+      const url    = editingMapping ? `${API}/mappings/${editingMapping.id}` : `${API}/mappings`;
+      const method = editingMapping ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formData),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.error || 'Save failed');
+      }
+      notify(editingMapping ? 'Mapping updated' : 'Mapping created');
+      setShowForm(false);
+      fetchMappings();
+      fetchStats();
+    } catch (err) { notify(err.message, 'error'); }
+  };
+
+  const handleExport = () => {
+    window.open(`${API}/mappings/export`, '_blank');
+  };
+
+  const handleImport = async (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const res = await fetch(`${API}/mappings/import`, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Import failed');
+      notify(data.message, 'success');
+      fetchMappings();
+      fetchStats();
+    } catch (err) { notify(err.message, 'error'); }
+  };
+
+  return (
+    <div className="app">
+      {/* Header */}
+      <header className="app-header">
+        <div className="header-inner">
+          <div className="header-brand">
+            <div className="brand-icon">⟷</div>
+            <div>
+              <div className="brand-title">STTM Manager</div>
+              <div className="brand-sub">Source to Target Mapping</div>
+            </div>
+          </div>
+          <div className="header-stats">
+            <div className="stat-card">
+              <span className="stat-num">{stats.total ?? 0}</span>
+              <span className="stat-lbl">Total</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-num">{stats.active ?? 0}</span>
+              <span className="stat-lbl">Active</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-num">{stats.draft ?? 0}</span>
+              <span className="stat-lbl">Draft</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-num">{stats.target_tables ?? 0}</span>
+              <span className="stat-lbl">Tgt Tables</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-num">{stats.source_tables ?? 0}</span>
+              <span className="stat-lbl">Src Tables</span>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Toast */}
+      {toast && <div className={`toast ${toast.type}`}>{toast.message}</div>}
+
+      {/* Main */}
+      <main className="app-main">
+        <FilterBar
+          filters={filters}
+          onFilterChange={setFilters}
+          onAddNew={handleAddNew}
+          onExport={handleExport}
+          onImport={handleImport}
+        />
+
+        {loading ? (
+          <div className="loading-wrap">
+            <div className="spinner" />
+            Loading mappings…
+          </div>
+        ) : error ? (
+          <div className="error-box">⚠ {error}</div>
+        ) : (
+          <STTMTable
+            mappings={mappings}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+          />
+        )}
+      </main>
+
+      {/* Form modal */}
+      {showForm && (
+        <STTMForm
+          mapping={editingMapping}
+          onSave={handleSave}
+          onClose={() => setShowForm(false)}
+        />
+      )}
+    </div>
+  );
+}
