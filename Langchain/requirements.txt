@@ -1,0 +1,8 @@
+langchain
+langchain-community
+jq
+wikipedia
+beautifulsoup4
+requests
+pypdf
+arxiv
