@@ -51,6 +51,21 @@ export default function App() {
   const handleAddNew = () => { setEditingMapping(null); setShowForm(true); };
   const handleEdit   = (m)  => { setEditingMapping(m);    setShowForm(true); };
 
+  const handleDuplicate = async (m) => {
+    const { id, created_at, updated_at, ...data } = m;
+    try {
+      const res = await fetch(`${API}/mappings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw new Error('Duplicate failed');
+      notify('Mapping duplicated');
+      fetchMappings();
+      fetchStats();
+    } catch (err) { notify(err.message, 'error'); }
+  };
+
   const handleDelete = async (id) => {
     if (!window.confirm('Delete this mapping?')) return;
     try {
@@ -177,6 +192,7 @@ export default function App() {
             mappings={mappings}
             onEdit={handleEdit}
             onDelete={handleDelete}
+            onDuplicate={handleDuplicate}
           />
         )}
       </main>

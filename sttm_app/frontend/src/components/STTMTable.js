@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 
 const PAGE_SIZES = [25, 50, 100];
 
@@ -18,8 +18,7 @@ const STATUS_CLASS = {
   Deprecated: 'badge-deprecated',
 };
 
-const COLUMNS = [
-  { key: 'target_table_name',     label: 'Target Table',     sortable: true },
+const DETAIL_COLS = [
   { key: 'target_attribute_name', label: 'Target Attribute', sortable: true },
   { key: 'target_data_type',      label: 'Target DType',     sortable: false },
   { key: 'source_table_name',     label: 'Source Table',     sortable: true },
@@ -32,77 +31,21 @@ const COLUMNS = [
   { key: 'status',                label: 'Status',           sortable: true },
 ];
 
-function truncate(str, max = 80) {
-  if (!str) return '—';
-  return str.length > max ? str.slice(0, max) + '…' : str;
+function SortIcon({ sortState, col }) {
+  if (!col.sortable) return null;
+  if (sortState.key !== col.key) return <span className="sort-icon">⇅</span>;
+  return <span className="sort-icon">{sortState.dir === 'asc' ? '↑' : '↓'}</span>;
 }
 
-const COPY_FIELDS = [
-  'target_table_name', 'target_attribute_name', 'target_data_type',
-  'source_table_name', 'source_attribute_name', 'source_data_type',
-  'mapping_type', 'mapping_logic', 'transformation', 'notes', 'status',
-];
-
-const COPY_HEADERS = [
-  'Target_Table_Name', 'Target_Attribute_Name', 'Target_Data_Type',
-  'Source_Table_Name', 'Source_Attribute_Name', 'Source_Data_Type',
-  'Mapping_Type', 'Mapping_Logic', 'Transformation', 'Notes', 'Status',
-];
-
-export default function STTMTable({ mappings, onEdit, onDelete }) {
-  const [sort, setSort]         = useState({ key: 'target_table_name', dir: 'asc' });
-  const [page, setPage]         = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [copiedId, setCopiedId] = useState(null);
-
-  const handleCopy = (m) => {
-    const headerRow = COPY_HEADERS.join('\t');
-    const valueRow  = COPY_FIELDS.map(f => (m[f] || '').toString().replace(/\t/g, ' ')).join('\t');
-    navigator.clipboard.writeText(`${headerRow}\n${valueRow}`).then(() => {
-      setCopiedId(m.id);
-      setTimeout(() => setCopiedId(null), 1800);
-    });
-  };
-
-  const handleSort = (key) => {
-    setSort(prev =>
-      prev.key === key
-        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
-        : { key, dir: 'asc' }
-    );
-    setPage(1);
-  };
-
-  const sorted = useMemo(() => {
-    const data = [...mappings];
-    data.sort((a, b) => {
-      const av = (a[sort.key] || '').toString().toLowerCase();
-      const bv = (b[sort.key] || '').toString().toLowerCase();
-      if (av < bv) return sort.dir === 'asc' ? -1 :  1;
-      if (av > bv) return sort.dir === 'asc' ?  1 : -1;
-      return 0;
-    });
-    return data;
-  }, [mappings, sort]);
-
-  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
-  const safePage   = Math.min(page, totalPages);
-  const pageData   = sorted.slice((safePage - 1) * pageSize, safePage * pageSize);
-
-  const SortIcon = ({ col }) => {
-    if (!col.sortable) return null;
-    if (sort.key !== col.key) return <span className="sort-icon">⇅</span>;
-    return <span className="sort-icon">{sort.dir === 'asc' ? '↑' : '↓'}</span>;
-  };
+function Pagination({ current, total, count, pageSize, onPage }) {
+  if (count === 0) return null;
 
   const pageNums = () => {
     const pages = [];
     const delta = 2;
-    const left  = safePage - delta;
-    const right = safePage + delta + 1;
     let last = 0;
-    for (let i = 1; i <= totalPages; i++) {
-      if (i === 1 || i === totalPages || (i >= left && i < right)) {
+    for (let i = 1; i <= total; i++) {
+      if (i === 1 || i === total || (i >= current - delta && i <= current + delta)) {
         if (last && i - last !== 1) pages.push('…');
         pages.push(i);
         last = i;
@@ -112,18 +55,256 @@ export default function STTMTable({ mappings, onEdit, onDelete }) {
   };
 
   return (
+    <div className="pagination">
+      <span className="pagination-info">
+        Showing {(current - 1) * pageSize + 1}–{Math.min(current * pageSize, count)} of {count}
+      </span>
+      <div className="pagination-controls">
+        <button className="page-btn" disabled={current === 1} onClick={() => onPage(1)}>«</button>
+        <button className="page-btn" disabled={current === 1} onClick={() => onPage(p => Math.max(1, p - 1))}>‹</button>
+        {pageNums().map((p, i) =>
+          p === '…'
+            ? <span key={`e${i}`} style={{ padding: '0 4px', color: '#94a3b8' }}>…</span>
+            : <button key={p} className={`page-btn ${current === p ? 'active' : ''}`} onClick={() => onPage(p)}>{p}</button>
+        )}
+        <button className="page-btn" disabled={current === total} onClick={() => onPage(p => Math.min(total, p + 1))}>›</button>
+        <button className="page-btn" disabled={current === total} onClick={() => onPage(total)}>»</button>
+      </div>
+    </div>
+  );
+}
+
+export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
+  const [selectedTable, setSelectedTable] = useState(null);
+
+  // Summary view state
+  const [summarySort, setSummarySort] = useState({ key: 'target_table_name', dir: 'asc' });
+  const [summaryPage, setSummaryPage]   = useState(1);
+
+  // Detail view state
+  const [detailSort, setDetailSort]   = useState({ key: 'target_attribute_name', dir: 'asc' });
+  const [detailPage, setDetailPage]   = useState(1);
+  const [pageSize,   setPageSize]     = useState(25);
+
+  // If the selected table disappears from filtered data, return to summary
+  useEffect(() => {
+    if (selectedTable && !mappings.some(m => m.target_table_name === selectedTable)) {
+      setSelectedTable(null);
+    }
+  }, [mappings, selectedTable]);
+
+  // ── Group mappings by target table ────────────────────────────
+  const grouped = useMemo(() => {
+    const map = {};
+    mappings.forEach(m => {
+      const tbl = m.target_table_name || '(no table)';
+      if (!map[tbl]) {
+        map[tbl] = {
+          target_table_name: tbl,
+          count: 0,
+          source_tables: new Set(),
+          mapping_types: new Set(),
+          statuses: { Active: 0, Draft: 0, Deprecated: 0 },
+        };
+      }
+      map[tbl].count++;
+      if (m.source_table_name) map[tbl].source_tables.add(m.source_table_name);
+      if (m.mapping_type) map[tbl].mapping_types.add(m.mapping_type);
+      const s = m.status || 'Active';
+      map[tbl].statuses[s] = (map[tbl].statuses[s] || 0) + 1;
+    });
+    return Object.values(map);
+  }, [mappings]);
+
+  const sortedGroups = useMemo(() => {
+    const data = [...grouped];
+    data.sort((a, b) => {
+      let av, bv;
+      if (summarySort.key === 'count') {
+        av = a.count; bv = b.count;
+      } else if (summarySort.key === 'source_count') {
+        av = a.source_tables.size; bv = b.source_tables.size;
+      } else {
+        av = a.target_table_name.toLowerCase();
+        bv = b.target_table_name.toLowerCase();
+      }
+      if (av < bv) return summarySort.dir === 'asc' ? -1 :  1;
+      if (av > bv) return summarySort.dir === 'asc' ?  1 : -1;
+      return 0;
+    });
+    return data;
+  }, [grouped, summarySort]);
+
+  // ── Detail data (sorted) ──────────────────────────────────────
+  const detailData = useMemo(() => {
+    if (!selectedTable) return [];
+    const rows = mappings.filter(m => m.target_table_name === selectedTable);
+    return [...rows].sort((a, b) => {
+      const av = (a[detailSort.key] || '').toString().toLowerCase();
+      const bv = (b[detailSort.key] || '').toString().toLowerCase();
+      if (av < bv) return detailSort.dir === 'asc' ? -1 :  1;
+      if (av > bv) return detailSort.dir === 'asc' ?  1 : -1;
+      return 0;
+    });
+  }, [mappings, selectedTable, detailSort]);
+
+  // ── Pagination slices ─────────────────────────────────────────
+  const totalSummaryPages = Math.max(1, Math.ceil(sortedGroups.length / pageSize));
+  const safeSummaryPage   = Math.min(summaryPage, totalSummaryPages);
+  const summaryPageData   = sortedGroups.slice((safeSummaryPage - 1) * pageSize, safeSummaryPage * pageSize);
+
+  const totalDetailPages  = Math.max(1, Math.ceil(detailData.length / pageSize));
+  const safeDetailPage    = Math.min(detailPage, totalDetailPages);
+  const detailPageData    = detailData.slice((safeDetailPage - 1) * pageSize, safeDetailPage * pageSize);
+
+  const openTable = (name) => { setSelectedTable(name); setDetailPage(1); };
+
+  // ────────────────────────────────────────────────────────────
+  // SUMMARY VIEW — one row per target table
+  // ────────────────────────────────────────────────────────────
+  if (!selectedTable) {
+    const handleSummarySort = (key) => {
+      setSummarySort(prev => prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: 'asc' });
+      setSummaryPage(1);
+    };
+
+    const summaryCol = (key, label) => ({
+      onClick: () => handleSummarySort(key),
+      className: summarySort.key === key ? 'sorted' : '',
+      style: { cursor: 'pointer' },
+      children: <>{label} <SortIcon sortState={summarySort} col={{ key, sortable: true }} /></>,
+    });
+
+    return (
+      <div className="table-card">
+        <div className="table-header-row">
+          <span className="table-title">
+            Target Tables
+            <span className="row-count">
+              ({sortedGroups.length} {sortedGroups.length === 1 ? 'table' : 'tables'}, {mappings.length} mappings)
+            </span>
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: '.8rem', color: '#64748b' }}>Rows per page:</span>
+            <select
+              className="page-size-select"
+              value={pageSize}
+              onChange={e => { setPageSize(Number(e.target.value)); setSummaryPage(1); }}
+            >
+              {PAGE_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+        </div>
+
+        <div className="table-scroll">
+          <table className="sttm-table">
+            <thead>
+              <tr>
+                <th style={{ width: 40 }}>#</th>
+                <th {...summaryCol('target_table_name', 'Target Table Name')} style={{ cursor: 'pointer', minWidth: 240 }} />
+                <th {...summaryCol('count', '# Mappings')} style={{ cursor: 'pointer', width: 120, textAlign: 'center' }} />
+                <th {...summaryCol('source_count', 'Source Tables')} style={{ cursor: 'pointer', width: 130, textAlign: 'center' }} />
+                <th style={{ minWidth: 220 }}>Mapping Types</th>
+                <th style={{ minWidth: 180 }}>Status Breakdown</th>
+                <th style={{ width: 110, textAlign: 'center' }}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {summaryPageData.length === 0 ? (
+                <tr>
+                  <td colSpan={7}>
+                    <div className="empty-state">
+                      <div className="empty-icon">📋</div>
+                      <h3>No mappings found</h3>
+                      <p>Add your first mapping or adjust the filters.</p>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                summaryPageData.map((g, idx) => (
+                  <tr key={g.target_table_name} className="row-clickable" onClick={() => openTable(g.target_table_name)}>
+                    <td className="number">{(safeSummaryPage - 1) * pageSize + idx + 1}</td>
+                    <td>
+                      <span className="tbl-name-link">
+                        <span className="tbl-icon">⬜</span>
+                        <span className="tbl-text">{g.target_table_name}</span>
+                        <span className="tbl-arrow">›</span>
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <span className="count-pill">{g.count}</span>
+                    </td>
+                    <td style={{ textAlign: 'center' }}>
+                      <span className="count-pill secondary">{g.source_tables.size}</span>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {[...g.mapping_types].map(t => (
+                          <span key={t} className={`badge ${MAPPING_TYPE_CLASS[t] || 'badge-hardcoded'}`}>{t}</span>
+                        ))}
+                        {g.mapping_types.size === 0 && <span style={{ color: '#94a3b8', fontSize: '.78rem' }}>—</span>}
+                      </div>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                        {g.statuses.Active     > 0 && <span className="badge badge-active">{g.statuses.Active} Active</span>}
+                        {g.statuses.Draft      > 0 && <span className="badge badge-draft">{g.statuses.Draft} Draft</span>}
+                        {g.statuses.Deprecated > 0 && <span className="badge badge-deprecated">{g.statuses.Deprecated} Dep.</span>}
+                      </div>
+                    </td>
+                    <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+                      <button className="btn btn-primary btn-sm" onClick={() => openTable(g.target_table_name)}>
+                        View →
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <Pagination
+          current={safeSummaryPage}
+          total={totalSummaryPages}
+          count={sortedGroups.length}
+          pageSize={pageSize}
+          onPage={setSummaryPage}
+        />
+      </div>
+    );
+  }
+
+  // ────────────────────────────────────────────────────────────
+  // DETAIL VIEW — mappings for the selected target table
+  // ────────────────────────────────────────────────────────────
+  const handleDetailSort = (key) => {
+    setDetailSort(prev => prev.key === key
+      ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+      : { key, dir: 'asc' });
+    setDetailPage(1);
+  };
+
+  return (
     <div className="table-card">
-      <div className="table-header-row">
-        <span className="table-title">
-          Mappings
-          <span className="row-count">({mappings.length} total)</span>
-        </span>
+      {/* Breadcrumb header */}
+      <div className="detail-header">
+        <div className="detail-breadcrumb">
+          <button className="btn btn-outline btn-sm" onClick={() => setSelectedTable(null)}>
+            ← All Tables
+          </button>
+          <span className="breadcrumb-sep">›</span>
+          <span className="breadcrumb-table">⬜ {selectedTable}</span>
+          <span className="row-count">({detailData.length} {detailData.length === 1 ? 'mapping' : 'mappings'})</span>
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: '.8rem', color: '#64748b' }}>Rows per page:</span>
           <select
             className="page-size-select"
             value={pageSize}
-            onChange={e => { setPageSize(Number(e.target.value)); setPage(1); }}
+            onChange={e => { setPageSize(Number(e.target.value)); setDetailPage(1); }}
           >
             {PAGE_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
           </select>
@@ -135,35 +316,34 @@ export default function STTMTable({ mappings, onEdit, onDelete }) {
           <thead>
             <tr>
               <th style={{ width: 40 }}>#</th>
-              {COLUMNS.map(col => (
+              {DETAIL_COLS.map(col => (
                 <th
                   key={col.key}
-                  className={sort.key === col.key ? 'sorted' : ''}
-                  onClick={() => col.sortable && handleSort(col.key)}
+                  className={detailSort.key === col.key ? 'sorted' : ''}
+                  onClick={() => col.sortable && handleDetailSort(col.key)}
                   style={{ cursor: col.sortable ? 'pointer' : 'default' }}
                 >
-                  {col.label} <SortIcon col={col} />
+                  {col.label} <SortIcon sortState={detailSort} col={col} />
                 </th>
               ))}
               <th style={{ width: 126, textAlign: 'center' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
-            {pageData.length === 0 ? (
+            {detailPageData.length === 0 ? (
               <tr>
-                <td colSpan={COLUMNS.length + 2}>
+                <td colSpan={DETAIL_COLS.length + 2}>
                   <div className="empty-state">
                     <div className="empty-icon">📋</div>
-                    <h3>No mappings found</h3>
-                    <p>Add your first mapping or adjust the filters.</p>
+                    <h3>No mappings match the current filter</h3>
+                    <p>Clear the search or add a new mapping.</p>
                   </div>
                 </td>
               </tr>
             ) : (
-              pageData.map((m, idx) => (
+              detailPageData.map((m, idx) => (
                 <tr key={m.id}>
-                  <td className="number">{(safePage - 1) * pageSize + idx + 1}</td>
-                  <td className="table-name">{m.target_table_name || '—'}</td>
+                  <td className="number">{(safeDetailPage - 1) * pageSize + idx + 1}</td>
                   <td className="attr-name">{m.target_attribute_name || '—'}</td>
                   <td className="data-type">{m.target_data_type || '—'}</td>
                   <td className="table-name">{m.source_table_name || '—'}</td>
@@ -175,10 +355,7 @@ export default function STTMTable({ mappings, onEdit, onDelete }) {
                     </span>
                   </td>
                   <td className="logic">
-                    <span
-                      className="logic-text"
-                      title={m.mapping_logic || ''}
-                    >
+                    <span className="logic-text" title={m.mapping_logic || ''}>
                       {m.mapping_logic || '—'}
                     </span>
                   </td>
@@ -200,15 +377,11 @@ export default function STTMTable({ mappings, onEdit, onDelete }) {
                   <td className="actions">
                     <button
                       className="btn btn-sm btn-icon"
-                      onClick={() => handleCopy(m)}
-                      title="Copy row to clipboard (paste into Excel)"
-                      style={
-                        copiedId === m.id
-                          ? { background: '#dcfce7', color: '#15803d', border: '1px solid #86efac', marginRight: 4 }
-                          : { background: '#f0fdf4', color: '#15803d', border: '1px solid #bbf7d0', marginRight: 4 }
-                      }
+                      onClick={() => onDuplicate(m)}
+                      title="Duplicate this mapping"
+                      style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', marginRight: 4 }}
                     >
-                      {copiedId === m.id ? '✓' : '⎘'}
+                      ⧉
                     </button>
                     <button
                       className="btn btn-outline btn-sm btn-icon"
@@ -234,45 +407,13 @@ export default function STTMTable({ mappings, onEdit, onDelete }) {
         </table>
       </div>
 
-      {/* Pagination */}
-      {sorted.length > 0 && (
-        <div className="pagination">
-          <span className="pagination-info">
-            Showing {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, sorted.length)} of {sorted.length}
-          </span>
-          <div className="pagination-controls">
-            <button
-              className="page-btn"
-              disabled={safePage === 1}
-              onClick={() => setPage(1)}
-            >«</button>
-            <button
-              className="page-btn"
-              disabled={safePage === 1}
-              onClick={() => setPage(p => p - 1)}
-            >‹</button>
-            {pageNums().map((p, i) =>
-              p === '…'
-                ? <span key={`ellipsis-${i}`} style={{ padding: '0 4px', color: '#94a3b8' }}>…</span>
-                : <button
-                    key={p}
-                    className={`page-btn ${safePage === p ? 'active' : ''}`}
-                    onClick={() => setPage(p)}
-                  >{p}</button>
-            )}
-            <button
-              className="page-btn"
-              disabled={safePage === totalPages}
-              onClick={() => setPage(p => p + 1)}
-            >›</button>
-            <button
-              className="page-btn"
-              disabled={safePage === totalPages}
-              onClick={() => setPage(totalPages)}
-            >»</button>
-          </div>
-        </div>
-      )}
+      <Pagination
+        current={safeDetailPage}
+        total={totalDetailPages}
+        count={detailData.length}
+        pageSize={pageSize}
+        onPage={setDetailPage}
+      />
     </div>
   );
 }

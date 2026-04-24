@@ -411,6 +411,67 @@ body {
 /* ─── Divider ──────────────────────────────────────────────── */
 .divider { height: 1px; background: #e5e7eb; margin: 8px 0 18px; }
 
+/* ─── Summary view — clickable rows ───────────────────────── */
+.row-clickable { cursor: pointer; transition: background .12s; }
+.row-clickable:hover td { background: #eff6ff !important; }
+
+.tbl-name-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  color: #1d4ed8;
+}
+.tbl-icon { font-size: .9rem; opacity: .6; }
+.tbl-text { flex: 1; }
+.tbl-arrow {
+  font-size: 1rem;
+  color: #93c5fd;
+  transition: transform .15s, color .15s;
+}
+.row-clickable:hover .tbl-arrow { transform: translateX(3px); color: #1d4ed8; }
+
+.count-pill {
+  display: inline-block;
+  background: #dbeafe;
+  color: #1e40af;
+  font-weight: 700;
+  font-size: .82rem;
+  padding: 2px 10px;
+  border-radius: 100px;
+  min-width: 32px;
+  text-align: center;
+}
+.count-pill.secondary { background: #f0fdf4; color: #166534; }
+
+/* ─── Detail view — breadcrumb header ─────────────────────── */
+.detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #fafbff;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.detail-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.breadcrumb-sep { color: #94a3b8; font-size: 1.1rem; }
+.breadcrumb-table {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: .95rem;
+  color: #0f172a;
+}
+
 /* ─── Responsive ───────────────────────────────────────────── */
 @media (max-width: 640px) {
   .app-header { padding: 12px 16px; }
