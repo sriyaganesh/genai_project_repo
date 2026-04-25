@@ -661,6 +661,8 @@ body {
 /* ─── Summary view — clickable rows ───────────────────────── */
 .row-clickable { cursor: pointer; transition: background .12s; }
 .row-clickable:hover td { background: #eff6ff !important; }
+.sttm-table tr.row-selected td { background: #dbeafe !important; }
+.sttm-table tr.row-selected:hover td { background: #bfdbfe !important; }
 
 .tbl-name-link {
   display: inline-flex;

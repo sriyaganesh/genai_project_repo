@@ -305,6 +305,16 @@ def delete_mapping(mapping_id):
     return jsonify({'message': 'Deleted successfully'})
 
 
+@app.route('/api/mappings/bulk-delete', methods=['POST'])
+def bulk_delete_mappings():
+    ids = (request.json or {}).get('ids', [])
+    if not ids:
+        return jsonify({'error': 'No IDs provided'}), 400
+    deleted = STTMMapping.query.filter(STTMMapping.id.in_(ids)).delete(synchronize_session=False)
+    db.session.commit()
+    return jsonify({'message': f'Deleted {deleted} mapping{"s" if deleted != 1 else ""}', 'count': deleted})
+
+
 @app.route('/api/mappings/export', methods=['GET'])
 def export_mappings():
     mappings = STTMMapping.query.order_by(

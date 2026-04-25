@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 
 const PAGE_SIZES = [25, 50, 100];
 
@@ -68,11 +68,35 @@ function Pagination({ current, total, count, pageSize, onPage }) {
   );
 }
 
-export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onTableAction }) {
+// Indeterminate checkbox helper
+function Checkbox({ checked, indeterminate, onChange, onClick }) {
+  return (
+    <input
+      type="checkbox"
+      checked={checked}
+      ref={el => { if (el) el.indeterminate = indeterminate || false; }}
+      onChange={onChange}
+      onClick={onClick}
+      style={{ cursor: 'pointer', width: 15, height: 15, accentColor: '#1d4ed8' }}
+    />
+  );
+}
+
+export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onTableAction, onBulkDelete }) {
   const [selectedTable, setSelectedTable] = useState(null);
-  const [summaryPage, setSummaryPage] = useState(1);
-  const [detailPage,  setDetailPage]  = useState(1);
-  const [pageSize,    setPageSize]    = useState(25);
+  const [summaryPage,   setSummaryPage]   = useState(1);
+  const [detailPage,    setDetailPage]    = useState(1);
+  const [pageSize,      setPageSize]      = useState(25);
+  const [selectedIds,   setSelectedIds]   = useState(new Set());
+
+  // Keep selectedIds in sync — drop IDs that no longer exist in mappings
+  useEffect(() => {
+    const valid = new Set(mappings.map(m => m.id));
+    setSelectedIds(prev => {
+      const next = new Set([...prev].filter(id => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [mappings]);
 
   // If the selected table disappears from filtered data, return to summary
   useEffect(() => {
@@ -81,7 +105,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
     }
   }, [mappings, selectedTable]);
 
-  // ── Group mappings by target table (alphabetical) ─────────────
+  // ── Group mappings by target table ────────────────────────────
   const groups = useMemo(() => {
     const map = {};
     mappings.forEach(m => {
@@ -106,7 +130,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
     );
   }, [mappings]);
 
-  // ── Detail rows for selected table (insertion order from API) ──
+  // ── Detail rows for selected table ───────────────────────────
   const detailData = useMemo(() => {
     if (!selectedTable) return [];
     return mappings.filter(m => m.target_table_name === selectedTable);
@@ -123,8 +147,56 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
 
   const openTable = (name) => { setSelectedTable(name); setDetailPage(1); };
 
+  // ── Checkbox helpers ──────────────────────────────────────────
+  const getGroupIds = useCallback((tableName) =>
+    mappings.filter(m => m.target_table_name === tableName).map(m => m.id),
+  [mappings]);
+
+  const toggle = (id) => setSelectedIds(prev => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+
+  const toggleBatch = (ids, forceOn) => setSelectedIds(prev => {
+    const next = new Set(prev);
+    ids.forEach(id => forceOn ? next.add(id) : next.delete(id));
+    return next;
+  });
+
+  // Summary page — select all / header checkbox
+  const allSummaryIds = summaryPageData.flatMap(g => getGroupIds(g.target_table_name));
+  const allSummaryChecked  = allSummaryIds.length > 0 && allSummaryIds.every(id => selectedIds.has(id));
+  const someSummaryChecked = !allSummaryChecked && allSummaryIds.some(id => selectedIds.has(id));
+  const toggleAllSummary   = () => toggleBatch(allSummaryIds, !allSummaryChecked);
+
+  // Per-group checkbox state
+  const groupChecked       = (tbl) => { const ids = getGroupIds(tbl); return ids.length > 0 && ids.every(id => selectedIds.has(id)); };
+  const groupIndeterminate = (tbl) => { const ids = getGroupIds(tbl); const n = ids.filter(id => selectedIds.has(id)).length; return n > 0 && n < ids.length; };
+  const toggleGroup        = (tbl) => { const ids = getGroupIds(tbl); toggleBatch(ids, !groupChecked(tbl)); };
+
+  // Detail page — select all / header checkbox
+  const allDetailIds = detailPageData.map(m => m.id);
+  const allDetailChecked  = allDetailIds.length > 0 && allDetailIds.every(id => selectedIds.has(id));
+  const someDetailChecked = !allDetailChecked && allDetailIds.some(id => selectedIds.has(id));
+  const toggleAllDetail   = () => toggleBatch(allDetailIds, !allDetailChecked);
+
+  // Trigger bulk delete — clears selection on success
+  const handleBulkDelete = async () => {
+    const ids = [...selectedIds];
+    const ok  = await onBulkDelete(ids);
+    if (ok) setSelectedIds(new Set());
+  };
+
+  // ── Delete-selected bar ───────────────────────────────────────
+  const DeleteBar = () => selectedIds.size === 0 ? null : (
+    <button className="btn btn-danger btn-sm" onClick={handleBulkDelete}>
+      🗑️ Delete Selected ({selectedIds.size})
+    </button>
+  );
+
   // ────────────────────────────────────────────────────────────
-  // SUMMARY VIEW — one row per target table
+  // SUMMARY VIEW
   // ────────────────────────────────────────────────────────────
   if (!selectedTable) {
     return (
@@ -137,6 +209,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
             </span>
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <DeleteBar />
             <span style={{ fontSize: '.8rem', color: '#64748b' }}>Rows per page:</span>
             <select
               className="page-size-select"
@@ -152,6 +225,13 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
           <table className="sttm-table">
             <thead>
               <tr>
+                <th style={{ width: 36, textAlign: 'center' }}>
+                  <Checkbox
+                    checked={allSummaryChecked}
+                    indeterminate={someSummaryChecked}
+                    onChange={toggleAllSummary}
+                  />
+                </th>
                 <th style={{ width: 40 }}>#</th>
                 <th style={{ minWidth: 240 }}>Target Table Name</th>
                 <th style={{ width: 120, textAlign: 'center' }}># Mappings</th>
@@ -164,7 +244,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
             <tbody>
               {summaryPageData.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     <div className="empty-state">
                       <div className="empty-icon">📋</div>
                       <h3>No mappings found</h3>
@@ -176,9 +256,16 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
                 summaryPageData.map((g, idx) => (
                   <tr
                     key={g.target_table_name}
-                    className="row-clickable"
+                    className={`row-clickable${selectedIds.size > 0 && groupChecked(g.target_table_name) ? ' row-selected' : ''}`}
                     onClick={() => openTable(g.target_table_name)}
                   >
+                    <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
+                      <Checkbox
+                        checked={groupChecked(g.target_table_name)}
+                        indeterminate={groupIndeterminate(g.target_table_name)}
+                        onChange={() => toggleGroup(g.target_table_name)}
+                      />
+                    </td>
                     <td className="number">{(safeSummaryPage - 1) * pageSize + idx + 1}</td>
                     <td>
                       <span className="tbl-name-link">
@@ -210,27 +297,9 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
                     </td>
                     <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
                       <div className="tbl-action-group">
-                        <button
-                          className="btn btn-primary btn-sm"
-                          onClick={() => openTable(g.target_table_name)}
-                          title="View mappings"
-                        >
-                          View →
-                        </button>
-                        <button
-                          className="btn btn-sm btn-create-tbl"
-                          onClick={() => onTableAction(g.target_table_name, 'create_tables')}
-                          title="Create this table in Snowflake"
-                        >
-                          🏗 Create Table
-                        </button>
-                        <button
-                          className="btn btn-sm btn-load-data"
-                          onClick={() => onTableAction(g.target_table_name, 'data_load')}
-                          title="Load data into this table in Snowflake"
-                        >
-                          📥 Load Data
-                        </button>
+                        <button className="btn btn-primary btn-sm" onClick={() => openTable(g.target_table_name)}>View →</button>
+                        <button className="btn btn-sm btn-create-tbl" onClick={() => onTableAction(g.target_table_name, 'create_tables')}>🏗 Create Table</button>
+                        <button className="btn btn-sm btn-load-data"  onClick={() => onTableAction(g.target_table_name, 'data_load')}>📥 Load Data</button>
                       </div>
                     </td>
                   </tr>
@@ -252,7 +321,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
   }
 
   // ────────────────────────────────────────────────────────────
-  // DETAIL VIEW — mappings for the selected target table
+  // DETAIL VIEW
   // ────────────────────────────────────────────────────────────
   return (
     <div className="table-card">
@@ -268,6 +337,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <DeleteBar />
           <span style={{ fontSize: '.8rem', color: '#64748b' }}>Rows per page:</span>
           <select
             className="page-size-select"
@@ -283,6 +353,13 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
         <table className="sttm-table">
           <thead>
             <tr>
+              <th style={{ width: 36, textAlign: 'center' }}>
+                <Checkbox
+                  checked={allDetailChecked}
+                  indeterminate={someDetailChecked}
+                  onChange={toggleAllDetail}
+                />
+              </th>
               <th style={{ width: 40 }}>#</th>
               {DETAIL_COLS.map(col => (
                 <th key={col.key}>{col.label}</th>
@@ -293,7 +370,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
           <tbody>
             {detailPageData.length === 0 ? (
               <tr>
-                <td colSpan={DETAIL_COLS.length + 2}>
+                <td colSpan={DETAIL_COLS.length + 3}>
                   <div className="empty-state">
                     <div className="empty-icon">📋</div>
                     <h3>No mappings match the current filter</h3>
@@ -303,7 +380,13 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
               </tr>
             ) : (
               detailPageData.map((m, idx) => (
-                <tr key={m.id}>
+                <tr key={m.id} className={selectedIds.has(m.id) ? 'row-selected' : ''}>
+                  <td style={{ textAlign: 'center' }}>
+                    <Checkbox
+                      checked={selectedIds.has(m.id)}
+                      onChange={() => toggle(m.id)}
+                    />
+                  </td>
                   <td className="number">{(safeDetailPage - 1) * pageSize + idx + 1}</td>
                   <td className="attr-name">{m.target_attribute_name || '—'}</td>
                   <td className="data-type">{m.target_data_type || '—'}</td>
@@ -316,19 +399,13 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
                     </span>
                   </td>
                   <td className="logic">
-                    <span className="logic-text" title={m.mapping_logic || ''}>
-                      {m.mapping_logic || '—'}
-                    </span>
+                    <span className="logic-text" title={m.mapping_logic || ''}>{m.mapping_logic || '—'}</span>
                   </td>
                   <td className="logic">
-                    <span className="logic-text" title={m.transformation || ''}>
-                      {m.transformation || '—'}
-                    </span>
+                    <span className="logic-text" title={m.transformation || ''}>{m.transformation || '—'}</span>
                   </td>
                   <td className="logic">
-                    <span className="logic-text" title={m.notes || ''}>
-                      {m.notes || '—'}
-                    </span>
+                    <span className="logic-text" title={m.notes || ''}>{m.notes || '—'}</span>
                   </td>
                   <td>
                     <span className={`badge ${STATUS_CLASS[m.status] || 'badge-draft'}`}>
@@ -339,27 +416,21 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onT
                     <button
                       className="btn btn-sm btn-icon"
                       onClick={() => onDuplicate(m)}
-                      title="Duplicate this mapping"
+                      title="Duplicate"
                       style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', marginRight: 4 }}
-                    >
-                      ⧉
-                    </button>
+                    >⧉</button>
                     <button
                       className="btn btn-outline btn-sm btn-icon"
                       onClick={() => onEdit(m)}
                       title="Edit"
                       style={{ marginRight: 4 }}
-                    >
-                      ✏️
-                    </button>
+                    >✏️</button>
                     <button
                       className="btn btn-sm btn-icon"
                       onClick={() => onDelete(m.id)}
                       title="Delete"
                       style={{ background: '#fee2e2', color: '#991b1b', border: '1px solid #fca5a5' }}
-                    >
-                      🗑️
-                    </button>
+                    >🗑️</button>
                   </td>
                 </tr>
               ))

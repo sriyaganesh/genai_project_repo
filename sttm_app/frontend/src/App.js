@@ -81,6 +81,22 @@ export default function App() {
     } catch (err) { notify(err.message, 'error'); }
   };
 
+  const handleBulkDelete = async (ids) => {
+    if (!window.confirm(`Delete ${ids.length} selected mapping${ids.length !== 1 ? 's' : ''}?`)) return false;
+    try {
+      const res  = await fetch(`${API}/mappings/bulk-delete`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ ids }),
+      });
+      if (!res.ok) throw new Error('Bulk delete failed');
+      const data = await res.json();
+      notify(data.message);
+      fetchMappings(); fetchStats();
+      return true;
+    } catch (err) { notify(err.message, 'error'); return false; }
+  };
+
   const handleSave = async (formData) => {
     try {
       const url    = editingMapping ? `${API}/mappings/${editingMapping.id}` : `${API}/mappings`;
@@ -182,6 +198,7 @@ export default function App() {
             onDelete={handleDelete}
             onDuplicate={handleDuplicate}
             onTableAction={handleTableAction}
+            onBulkDelete={handleBulkDelete}
           />
         )}
       </main>
