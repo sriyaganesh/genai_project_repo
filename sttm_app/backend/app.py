@@ -190,11 +190,12 @@ def build_insert_select_sql(table_name, mappings):
         target_cols.append(m.target_attribute_name)
 
         mt      = (m.mapping_type or 'Direct').strip()
+        MT      = mt.upper()                          # case-insensitive comparisons
         logic   = (m.mapping_logic or '').strip()
         src_tbl = _src(m.source_table_name)
         src_col = _src(m.source_attribute_name)
 
-        if mt == 'Direct':
+        if MT == 'DIRECT':
             if src_tbl and src_col:
                 if src_tbl not in source_tables:
                     source_tables.append(src_tbl)
@@ -204,7 +205,7 @@ def build_insert_select_sql(table_name, mappings):
             else:
                 select_exprs.append('NULL')
 
-        elif mt in ('Expression', 'Derived', 'Transformation'):
+        elif MT in ('EXPRESSION', 'DERIVED', 'TRANSFORMATION'):
             if logic:
                 if src_tbl and src_tbl not in source_tables:
                     source_tables.append(src_tbl)
@@ -212,7 +213,7 @@ def build_insert_select_sql(table_name, mappings):
             else:
                 select_exprs.append('NULL')
 
-        elif mt in ('Constant', 'Hardcoded'):
+        elif MT in ('CONSTANT', 'HARDCODED'):
             if logic:
                 try:
                     float(logic)
@@ -222,7 +223,7 @@ def build_insert_select_sql(table_name, mappings):
             else:
                 select_exprs.append('NULL')
 
-        elif mt == 'Lookup':
+        elif MT == 'LOOKUP':
             if src_tbl and src_tbl not in source_tables:
                 source_tables.append(src_tbl)
             select_exprs.append(logic if logic else 'NULL')
@@ -449,6 +450,22 @@ def import_mappings():
         v = str(row.get(key, default))
         return '' if v in ('nan', 'None', 'NaT') else v.strip()
 
+    # Canonical lookup tables — handles any capitalisation from the source file
+    _STATUS_MAP = {
+        'ACTIVE': 'Active', 'DRAFT': 'Draft', 'DEPRECATED': 'Deprecated',
+    }
+    _MT_MAP = {
+        'DIRECT': 'Direct', 'DERIVED': 'Derived', 'LOOKUP': 'Lookup',
+        'CONSTANT': 'Constant', 'EXPRESSION': 'Expression',
+        'TRANSFORMATION': 'Transformation', 'HARDCODED': 'Hardcoded',
+    }
+
+    def _norm_status(raw):
+        return _STATUS_MAP.get(raw.upper(), 'Active') if raw else 'Active'
+
+    def _norm_mt(raw):
+        return _MT_MAP.get(raw.upper(), raw) if raw else 'Direct'
+
     count = 0
     for _, row in df.iterrows():
         target_table = _val(row, 'target_table_name')
@@ -463,11 +480,11 @@ def import_mappings():
             source_table_name     = _val(row, 'source_table_name'),
             source_attribute_name = _val(row, 'source_attribute_name'),
             source_data_type      = _val(row, 'source_data_type'),
-            mapping_type          = _val(row, 'mapping_type') or 'Direct',
+            mapping_type          = _norm_mt(_val(row, 'mapping_type')),
             mapping_logic         = _val(row, 'mapping_logic'),
             transformation        = _val(row, 'transformation'),
             notes                 = _val(row, 'notes'),
-            status                = _val(row, 'status') or 'Active',
+            status                = _norm_status(_val(row, 'status')),
         )
         db.session.add(mapping)
         count += 1
@@ -478,10 +495,10 @@ def import_mappings():
 
 @app.route('/api/stats', methods=['GET'])
 def get_stats():
-    total = STTMMapping.query.count()
-    active = STTMMapping.query.filter_by(status='Active').count()
-    draft = STTMMapping.query.filter_by(status='Draft').count()
-    deprecated = STTMMapping.query.filter_by(status='Deprecated').count()
+    total      = STTMMapping.query.count()
+    active     = STTMMapping.query.filter(db.func.upper(STTMMapping.status) == 'ACTIVE').count()
+    draft      = STTMMapping.query.filter(db.func.upper(STTMMapping.status) == 'DRAFT').count()
+    deprecated = STTMMapping.query.filter(db.func.upper(STTMMapping.status) == 'DEPRECATED').count()
     target_tables = db.session.query(STTMMapping.target_table_name).distinct().count()
     source_tables = db.session.query(STTMMapping.source_table_name).distinct().count()
     mapping_types = db.session.query(
@@ -507,11 +524,11 @@ def execute_preview():
     action      = data.get('action', 'create_tables')
     table_names = data.get('tables', [])
 
-    query = STTMMapping.query.filter_by(status='Active')
+    query = STTMMapping.query.filter(db.func.upper(STTMMapping.status) == 'ACTIVE')
     if table_names:
         query = query.filter(STTMMapping.target_table_name.in_(table_names))
     mappings = query.order_by(
-        STTMMapping.target_table_name, STTMMapping.target_attribute_name
+        STTMMapping.target_table_name, STTMMapping.id
     ).all()
 
     grouped = {}
@@ -537,11 +554,11 @@ def execute_run():
     action      = data.get('action', 'create_tables')
     table_names = data.get('tables', [])
 
-    query = STTMMapping.query.filter_by(status='Active')
+    query = STTMMapping.query.filter(db.func.upper(STTMMapping.status) == 'ACTIVE')
     if table_names:
         query = query.filter(STTMMapping.target_table_name.in_(table_names))
     mappings = query.order_by(
-        STTMMapping.target_table_name, STTMMapping.target_attribute_name
+        STTMMapping.target_table_name, STTMMapping.id
     ).all()
 
     grouped = {}
