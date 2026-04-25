@@ -236,7 +236,9 @@ def build_insert_select_sql(table_name, mappings):
 
     tc_sql  = ',\n    '.join(target_cols)
     se_sql  = ',\n    '.join(select_exprs)
-    frm_sql = '\nFROM ' + ', '.join(source_tables) if source_tables else ''
+    # Remove SYSTEM and other non-user tables before building FROM clause
+    filtered_tables = [t for t in source_tables if t.upper() not in ('SYSTEM', 'SYS')]
+    frm_sql = '\nFROM ' + '\nJOIN '.join(filtered_tables) if filtered_tables else ''
 
     return (
         f'INSERT INTO {table_name} (\n    {tc_sql}\n)'
