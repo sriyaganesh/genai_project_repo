@@ -229,10 +229,36 @@ def build_create_table_sql(table_name, mappings):
     return f'CREATE TABLE IF NOT EXISTS {table_name} (\n{cols}\n);'
 
 
+_SKIP_TABLES = {'SYSTEM', 'SYS'}
+
+
+def _is_join_condition(logic):
+    """True when logic is a WHERE/JOIN condition (contains a bare = not part of !=, <=, >=, ==)."""
+    stripped = re.sub(r"'[^']*'", '', logic)          # ignore string literals
+    return bool(re.search(r'(?<![!<>=])=(?!=)', stripped))
+
+
+def _extract_table_refs(expr):
+    """Return unique table names found as TABLE.COLUMN references inside expr."""
+    refs = re.findall(r'\b([A-Za-z_]\w*)\.(?:[A-Za-z_]\w*)\b', expr)
+    seen, out = set(), []
+    for r in refs:
+        if r.upper() not in seen:
+            seen.add(r.upper())
+            out.append(r)
+    return out
+
+
+def _register(table, source_tables):
+    if table and table.upper() not in _SKIP_TABLES and table not in source_tables:
+        source_tables.append(table)
+
+
 def build_insert_select_sql(table_name, mappings):
-    target_cols   = []
-    select_exprs  = []
+    target_cols  = []
+    select_exprs = []
     source_tables = []
+    where_conds   = []
 
     for m in mappings:
         if not m.target_attribute_name:
@@ -244,16 +270,39 @@ def build_insert_select_sql(table_name, mappings):
 
         target_cols.append(m.target_attribute_name)
 
-        mt      = (m.mapping_type or 'Direct').strip()
-        MT      = mt.upper()                          # case-insensitive comparisons
-        logic   = _null_safe_hash((m.mapping_logic or '').strip())
-        src_tbl = _src(m.source_table_name)
-        src_col = _src(m.source_attribute_name)
+        mt        = (m.mapping_type or 'Direct').strip()
+        MT        = mt.upper()
+        raw_logic = (m.mapping_logic or '').strip()
+        is_cond   = _is_join_condition(raw_logic)
+        logic     = raw_logic if is_cond else _null_safe_hash(raw_logic)
 
+        # Support comma-separated source tables and source attributes
+        src_tbls = [t for t in (_src(t) for t in (m.source_table_name    or '').split(',')) if t]
+        src_cols = [c for c in (_src(c) for c in (m.source_attribute_name or '').split(',')) if c]
+        src_tbl  = src_tbls[0] if src_tbls else ''
+        src_col  = src_cols[0] if src_cols else ''
+
+        # Register all explicitly listed source tables
+        for t in src_tbls:
+            _register(t, source_tables)
+
+        # ── mapping_logic is a JOIN / WHERE condition ─────────────
+        if is_cond:
+            # Extract every table referenced inside the condition expression
+            for t in _extract_table_refs(raw_logic):
+                _register(t, source_tables)
+            # Split on AND to support multiple conditions in one cell
+            for part in re.split(r'\bAND\b', raw_logic, flags=re.IGNORECASE):
+                part = part.strip()
+                if part and part not in where_conds:
+                    where_conds.append(part)
+            # The SELECT value is the source column resolved by the condition
+            select_exprs.append(f'{src_tbl}.{src_col}' if src_tbl and src_col else 'NULL')
+            continue
+
+        # ── normal expression / direct / constant / lookup ────────
         if MT == 'DIRECT':
             if src_tbl and src_col:
-                if src_tbl not in source_tables:
-                    source_tables.append(src_tbl)
                 select_exprs.append(f'{src_tbl}.{src_col}')
             elif logic:
                 select_exprs.append(logic)
@@ -262,8 +311,9 @@ def build_insert_select_sql(table_name, mappings):
 
         elif MT in ('EXPRESSION', 'DERIVED', 'TRANSFORMATION'):
             if logic:
-                if src_tbl and src_tbl not in source_tables:
-                    source_tables.append(src_tbl)
+                # Auto-register any TABLE.COLUMN refs embedded in the expression
+                for t in _extract_table_refs(logic):
+                    _register(t, source_tables)
                 select_exprs.append(logic)
             else:
                 select_exprs.append('NULL')
@@ -279,8 +329,7 @@ def build_insert_select_sql(table_name, mappings):
                 select_exprs.append('NULL')
 
         elif MT == 'LOOKUP':
-            if src_tbl and src_tbl not in source_tables:
-                source_tables.append(src_tbl)
+            _register(src_tbl, source_tables)
             select_exprs.append(logic if logic else 'NULL')
 
         else:
@@ -289,11 +338,15 @@ def build_insert_select_sql(table_name, mappings):
     if not target_cols:
         return f'-- No active column mappings for {table_name}'
 
-    tc_sql  = ',\n    '.join(target_cols)
-    se_sql  = ',\n    '.join(select_exprs)
-    # Remove SYSTEM and other non-user tables before building FROM clause
-    filtered_tables = [t for t in source_tables if t.upper() not in ('SYSTEM', 'SYS')]
-    frm_sql = '\nFROM ' + '\nJOIN '.join(filtered_tables) if filtered_tables else ''
+    tc_sql = ',\n    '.join(target_cols)
+    se_sql = ',\n    '.join(select_exprs)
+
+    # FROM clause — SYSTEM/SYS already excluded by _register
+    frm_sql = ('\nFROM ' + '\nJOIN '.join(source_tables)) if source_tables else ''
+
+    # WHERE clause from collected join/filter conditions
+    if where_conds:
+        frm_sql += '\nWHERE ' + '\n  AND '.join(where_conds)
 
     return (
         f'INSERT INTO {table_name} (\n    {tc_sql}\n)'
