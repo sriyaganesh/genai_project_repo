@@ -7,6 +7,7 @@ import pandas as pd
 import sqlite3
 import io
 import os
+import re
 
 load_dotenv()
 
@@ -355,6 +356,19 @@ def export_mappings():
     )
 
 
+# Canonical column order used for positional fallback during import
+IMPORT_FIELD_ORDER = [
+    'target_table_name', 'target_attribute_name', 'target_data_type',
+    'source_table_name',  'source_attribute_name',  'source_data_type',
+    'mapping_type', 'mapping_logic', 'transformation', 'notes', 'status',
+]
+
+
+def _norm_col(name):
+    """Normalize a column header to snake_case lowercase."""
+    return re.sub(r'[\s\-_]+', '_', str(name).strip().lower())
+
+
 @app.route('/api/mappings/import', methods=['POST'])
 def import_mappings():
     if 'file' not in request.files:
@@ -373,27 +387,47 @@ def import_mappings():
     except Exception as e:
         return jsonify({'error': f'Failed to parse file: {str(e)}'}), 400
 
-    df.columns = [c.strip().lower().replace(' ', '_') for c in df.columns]
+    # Normalize headers in-place, preserving the original column order
+    df.columns = [_norm_col(c) for c in df.columns]
+
+    # If no recognizable STTM header is found, fall back to positional mapping
+    # (maps columns left-to-right against IMPORT_FIELD_ORDER, skips any leading ID col)
+    if not {'target_table_name', 'target_attribute_name'}.intersection(df.columns):
+        positional_map = {}
+        field_idx = 0
+        for col in df.columns:
+            if field_idx >= len(IMPORT_FIELD_ORDER):
+                break
+            # skip a leading numeric-looking id column
+            if col in ('id', 'no', 'sl_no', 'sr_no', '#'):
+                continue
+            positional_map[col] = IMPORT_FIELD_ORDER[field_idx]
+            field_idx += 1
+        df = df.rename(columns=positional_map)
+
+    def _val(row, key, default=''):
+        v = str(row.get(key, default))
+        return '' if v in ('nan', 'None', 'NaT') else v.strip()
 
     count = 0
     for _, row in df.iterrows():
-        target_table = str(row.get('target_table_name', '')).strip()
-        target_attr = str(row.get('target_attribute_name', '')).strip()
-        if not target_table or not target_attr or target_table == 'nan':
+        target_table = _val(row, 'target_table_name')
+        target_attr  = _val(row, 'target_attribute_name')
+        if not target_table or not target_attr:
             continue
 
         mapping = STTMMapping(
-            target_table_name=target_table,
-            target_attribute_name=target_attr,
-            target_data_type=str(row.get('target_data_type', '')).replace('nan', ''),
-            source_table_name=str(row.get('source_table_name', '')).replace('nan', ''),
-            source_attribute_name=str(row.get('source_attribute_name', '')).replace('nan', ''),
-            source_data_type=str(row.get('source_data_type', '')).replace('nan', ''),
-            mapping_type=str(row.get('mapping_type', 'Direct')).replace('nan', 'Direct'),
-            mapping_logic=str(row.get('mapping_logic', '')).replace('nan', ''),
-            transformation=str(row.get('transformation', '')).replace('nan', ''),
-            notes=str(row.get('notes', '')).replace('nan', ''),
-            status=str(row.get('status', 'Active')).replace('nan', 'Active'),
+            target_table_name     = target_table,
+            target_attribute_name = target_attr,
+            target_data_type      = _val(row, 'target_data_type'),
+            source_table_name     = _val(row, 'source_table_name'),
+            source_attribute_name = _val(row, 'source_attribute_name'),
+            source_data_type      = _val(row, 'source_data_type'),
+            mapping_type          = _val(row, 'mapping_type') or 'Direct',
+            mapping_logic         = _val(row, 'mapping_logic'),
+            transformation        = _val(row, 'transformation'),
+            notes                 = _val(row, 'notes'),
+            status                = _val(row, 'status') or 'Active',
         )
         db.session.add(mapping)
         count += 1
