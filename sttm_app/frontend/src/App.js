@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import STTMTable from './components/STTMTable';
 import STTMForm from './components/STTMForm';
 import FilterBar from './components/FilterBar';
-import SnowflakeConfig from './components/SnowflakeConfig';
 import TableActionModal from './components/TableActionModal';
 
 const API = '/api';
@@ -13,9 +12,7 @@ export default function App() {
   const [loading,         setLoading]         = useState(true);
   const [error,           setError]           = useState(null);
   const [showForm,        setShowForm]        = useState(false);
-  const [showSnowflake,   setShowSnowflake]   = useState(false);
   const [tableAction,     setTableAction]     = useState(null); // { table, action }
-  const [sfConfigured,    setSfConfigured]    = useState(false);
   const [editingMapping,  setEditingMapping]  = useState(null);
   const [filters,         setFilters]         = useState({ search: '', mapping_type: '', status: '' });
   const [toast,           setToast]           = useState(null);
@@ -24,14 +21,6 @@ export default function App() {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
   };
-
-  const checkSnowflakeConfig = useCallback(async () => {
-    try {
-      const res  = await fetch(`${API}/snowflake/config`);
-      const data = await res.json();
-      setSfConfigured(data.is_configured);
-    } catch (_) {}
-  }, []);
 
   const fetchStats = useCallback(async () => {
     try {
@@ -62,8 +51,7 @@ export default function App() {
   useEffect(() => {
     fetchMappings();
     fetchStats();
-    checkSnowflakeConfig();
-  }, [fetchMappings, fetchStats, checkSnowflakeConfig]);
+  }, [fetchMappings, fetchStats]);
 
   const handleAddNew    = ()  => { setEditingMapping(null); setShowForm(true); };
   const handleEdit      = (m) => { setEditingMapping(m);    setShowForm(true); };

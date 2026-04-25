@@ -6,7 +6,6 @@ const STATUSES = ['Active', 'Draft', 'Deprecated'];
 export default function FilterBar({
   filters, onFilterChange,
   onAddNew, onExport, onImport,
-  onSnowflakeConfig, snowflakeConfigured,
 }) {
   const fileRef = useRef(null);
 
@@ -64,16 +63,6 @@ export default function FilterBar({
       {/* Export */}
       <button className="btn btn-outline btn-sm" onClick={onExport} title="Export to Excel">
         📤 Export
-      </button>
-
-      {/* Snowflake config */}
-      <button
-        className={`btn btn-sm ${snowflakeConfigured ? 'btn-sf-ok' : 'btn-sf-warn'}`}
-        onClick={onSnowflakeConfig}
-        title={snowflakeConfigured ? 'Snowflake connected — click to edit' : 'Configure Snowflake connection'}
-      >
-        <span className="sf-dot" />
-        Snowflake
       </button>
 
       {/* Add New */}

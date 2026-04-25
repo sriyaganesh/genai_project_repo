@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 
 export default function TableActionModal({
-  tableName, action, snowflakeConfigured,
-  onClose, onNotify, onOpenSnowflakeConfig,
+  tableName, action,
+  onClose, onNotify,
 }) {
   const [sql,     setSql]     = useState('');
   const [result,  setResult]  = useState(null);   // { status, rows_affected, error }
@@ -41,10 +41,6 @@ export default function TableActionModal({
   }, [tableName, action]);
 
   const handleExecute = async () => {
-    if (!snowflakeConfigured) {
-      onNotify('Please configure Snowflake connection first.', 'error');
-      return;
-    }
     setLoading(true);
     try {
       const res  = await fetch('/api/execute/run', {
@@ -84,20 +80,6 @@ export default function TableActionModal({
         </div>
 
         <div className="modal-body">
-
-          {/* Snowflake status bar */}
-          <div className={`sf-status-bar ${snowflakeConfigured ? 'ok' : 'warn'}`}>
-            {snowflakeConfigured ? (
-              <>❄️ <strong>Snowflake connected</strong> — execution will run on the configured account.</>
-            ) : (
-              <>
-                ⚠ <strong>Snowflake not configured.</strong>{' '}
-                <button className="btn-link" onClick={onOpenSnowflakeConfig}>
-                  Configure now →
-                </button>
-              </>
-            )}
-          </div>
 
           {/* SQL Preview */}
           {phase === 'preview' && (
