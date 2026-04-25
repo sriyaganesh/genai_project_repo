@@ -249,7 +249,7 @@ def get_mappings():
 
     mappings = query.order_by(
         STTMMapping.target_table_name,
-        STTMMapping.target_attribute_name
+        STTMMapping.id
     ).all()
     return jsonify([m.to_dict() for m in mappings])
 
