@@ -169,8 +169,6 @@ export default function App() {
           onAddNew={handleAddNew}
           onExport={handleExport}
           onImport={handleImport}
-          onSnowflakeConfig={() => setShowSnowflake(true)}
-          snowflakeConfigured={sfConfigured}
         />
 
         {loading ? (
@@ -197,24 +195,13 @@ export default function App() {
         />
       )}
 
-      {/* Snowflake configuration */}
-      {showSnowflake && (
-        <SnowflakeConfig
-          onClose={() => setShowSnowflake(false)}
-          onNotify={notify}
-          onSaved={checkSnowflakeConfig}
-        />
-      )}
-
       {/* Per-table create / load modal */}
       {tableAction && (
         <TableActionModal
           tableName={tableAction.table}
           action={tableAction.action}
-          snowflakeConfigured={sfConfigured}
           onClose={() => setTableAction(null)}
           onNotify={notify}
-          onOpenSnowflakeConfig={() => { setTableAction(null); setShowSnowflake(true); }}
         />
       )}
     </div>
