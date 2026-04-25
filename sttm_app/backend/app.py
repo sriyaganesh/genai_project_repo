@@ -2,10 +2,13 @@ from flask import Flask, request, jsonify, send_file
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime
+from dotenv import load_dotenv
 import pandas as pd
 import sqlite3
 import io
 import os
+
+load_dotenv()   # reads .env from the backend directory
 
 app = Flask(__name__)
 CORS(app)
@@ -77,6 +80,98 @@ class ExecutionLog(db.Model):
             'error_message': self.error_message,
             'executed_at':   self.executed_at.isoformat() if self.executed_at else None,
         }
+
+
+# ── Snowflake configuration ───────────────────────────────────
+
+class SnowflakeConfig(db.Model):
+    __tablename__ = 'snowflake_config'
+
+    id         = db.Column(db.Integer,    primary_key=True)
+    account    = db.Column(db.String(300), default='')      # e.g. xy12345.us-east-1
+    warehouse  = db.Column(db.String(200), default='')
+    database   = db.Column(db.String(200), default='sf_db')
+    schema     = db.Column(db.String(200), default='public')
+    role       = db.Column(db.String(200), default='')
+    updated_at = db.Column(db.DateTime,   default=datetime.utcnow)
+
+    # credentials come from .env — never stored in the DB
+    @staticmethod
+    def _env_user():
+        return os.environ.get('SNOWFLAKE_USER', '').strip()
+
+    @staticmethod
+    def _env_pass():
+        return os.environ.get('SNOWFLAKE_PASSWORD', '').strip()
+
+    def is_configured(self):
+        return bool(
+            self.account
+            and self.warehouse
+            and self._env_user()
+            and self._env_pass()
+        )
+
+    def to_dict(self):
+        env_user = self._env_user()
+        return {
+            'account':       self.account    or '',
+            'warehouse':     self.warehouse  or '',
+            'database':      self.database   or 'sf_db',
+            'schema':        self.schema     or 'public',
+            'role':          self.role       or '',
+            'is_configured': self.is_configured(),
+            'env_user':      env_user,
+            'has_env_creds': bool(env_user and self._env_pass()),
+            'updated_at':    self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+def _get_snowflake_conn():
+    """Return an open snowflake.connector connection, or raise on error."""
+    cfg      = SnowflakeConfig.query.first() or SnowflakeConfig()
+    sf_user  = SnowflakeConfig._env_user()
+    sf_pass  = SnowflakeConfig._env_pass()
+
+    if not sf_user or not sf_pass:
+        raise RuntimeError(
+            'SNOWFLAKE_USER and SNOWFLAKE_PASSWORD are not set in the .env file.'
+        )
+    if not cfg.account:
+        raise RuntimeError(
+            'Snowflake account is not configured. Click the Snowflake button to set it.'
+        )
+    if not cfg.warehouse:
+        raise RuntimeError(
+            'Snowflake warehouse is not configured. Click the Snowflake button to set it.'
+        )
+
+    import snowflake.connector
+    return snowflake.connector.connect(
+        account=cfg.account,
+        user=sf_user,
+        password=sf_pass,
+        warehouse=cfg.warehouse,
+        database=cfg.database  or 'sf_db',
+        schema=cfg.schema      or 'public',
+        role=cfg.role          or None,
+    )
+
+
+def run_sql_on_snowflake(sql_statement):
+    """Execute one SQL statement on Snowflake.
+    Returns (rows_affected: int, error: str|None).
+    """
+    try:
+        conn   = _get_snowflake_conn()
+        cursor = conn.cursor()
+        cursor.execute(sql_statement)
+        rows = max(cursor.rowcount, 0)
+        cursor.close()
+        conn.close()
+        return rows, None
+    except Exception as exc:
+        return 0, str(exc)
 
 
 # ── SQL generation helpers ────────────────────────────────────
@@ -413,7 +508,7 @@ def execute_preview():
     return jsonify(results)
 
 
-# ── Execute: run SQL against execution.db ────────────────────
+# ── Execute: run SQL on Snowflake ─────────────────────────────
 
 @app.route('/api/execute/run', methods=['POST'])
 def execute_run():
@@ -432,10 +527,6 @@ def execute_run():
     for m in mappings:
         grouped.setdefault(m.target_table_name, []).append(m)
 
-    exec_db_path = os.path.join(BASE_DIR, 'execution.db')
-    conn   = sqlite3.connect(exec_db_path)
-    cursor = conn.cursor()
-
     results = []
     for tbl in sorted(grouped):
         cols = grouped[tbl]
@@ -443,18 +534,8 @@ def execute_run():
                 if action == 'create_tables'
                 else build_insert_select_sql(tbl, cols))
 
-        status       = 'success'
-        error_msg    = None
-        rows_affected = 0
-
-        try:
-            cursor.execute(sql)
-            conn.commit()
-            rows_affected = max(cursor.rowcount, 0)
-        except Exception as exc:
-            status    = 'failed'
-            error_msg = str(exc)
-            conn.rollback()
+        rows_affected, error_msg = run_sql_on_snowflake(sql)
+        status = 'failed' if error_msg else 'success'
 
         log = ExecutionLog(
             action=action,
@@ -473,9 +554,69 @@ def execute_run():
             'error':         error_msg,
         })
 
-    conn.close()
     db.session.commit()
     return jsonify(results)
+
+
+# ── Snowflake config endpoints ────────────────────────────────
+
+@app.route('/api/snowflake/config', methods=['GET'])
+def get_snowflake_config():
+    cfg = SnowflakeConfig.query.first()
+    if not cfg:
+        cfg = SnowflakeConfig()
+    return jsonify(cfg.to_dict())
+
+
+@app.route('/api/snowflake/config', methods=['POST'])
+def save_snowflake_config():
+    data = request.json or {}
+    cfg  = SnowflakeConfig.query.first()
+    if not cfg:
+        cfg = SnowflakeConfig()
+        db.session.add(cfg)
+
+    # Only non-credential fields are stored; credentials live in .env
+    for field in ['account', 'warehouse', 'database', 'schema', 'role']:
+        if field in data:
+            setattr(cfg, field, data[field])
+    cfg.updated_at = datetime.utcnow()
+    db.session.commit()
+    return jsonify(cfg.to_dict())
+
+
+@app.route('/api/snowflake/test', methods=['POST'])
+def test_snowflake_config():
+    data     = request.json or {}
+    sf_user  = SnowflakeConfig._env_user()
+    sf_pass  = SnowflakeConfig._env_pass()
+
+    if not sf_user or not sf_pass:
+        return jsonify({
+            'success': False,
+            'message': 'SNOWFLAKE_USER and SNOWFLAKE_PASSWORD are not set in backend/.env',
+        }), 400
+
+    try:
+        import snowflake.connector
+        conn = snowflake.connector.connect(
+            account=data.get('account', ''),
+            user=sf_user,
+            password=sf_pass,
+            warehouse=data.get('warehouse', ''),
+            database=data.get('database', 'sf_db') or 'sf_db',
+            schema=data.get('schema',   'public')  or 'public',
+            role=data.get('role') or None,
+            login_timeout=10,
+        )
+        version = conn.cursor().execute('SELECT CURRENT_VERSION()').fetchone()[0]
+        conn.close()
+        return jsonify({
+            'success': True,
+            'message': f'Connected as {sf_user}  ·  Snowflake {version}',
+        })
+    except Exception as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
 
 
 # ── Execute: logs ─────────────────────────────────────────────

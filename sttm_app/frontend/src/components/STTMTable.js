@@ -68,7 +68,7 @@ function Pagination({ current, total, count, pageSize, onPage }) {
   );
 }
 
-export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
+export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate, onTableAction }) {
   const [selectedTable, setSelectedTable] = useState(null);
   const [summaryPage, setSummaryPage] = useState(1);
   const [detailPage,  setDetailPage]  = useState(1);
@@ -158,7 +158,7 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
                 <th style={{ width: 130, textAlign: 'center' }}>Source Tables</th>
                 <th style={{ minWidth: 220 }}>Mapping Types</th>
                 <th style={{ minWidth: 180 }}>Status Breakdown</th>
-                <th style={{ width: 110, textAlign: 'center' }}>Action</th>
+                <th style={{ width: 220, textAlign: 'center' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -209,12 +209,29 @@ export default function STTMTable({ mappings, onEdit, onDelete, onDuplicate }) {
                       </div>
                     </td>
                     <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-                      <button
-                        className="btn btn-primary btn-sm"
-                        onClick={() => openTable(g.target_table_name)}
-                      >
-                        View →
-                      </button>
+                      <div className="tbl-action-group">
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={() => openTable(g.target_table_name)}
+                          title="View mappings"
+                        >
+                          View →
+                        </button>
+                        <button
+                          className="btn btn-sm btn-create-tbl"
+                          onClick={() => onTableAction(g.target_table_name, 'create_tables')}
+                          title="Create this table in Snowflake"
+                        >
+                          🏗 Create Table
+                        </button>
+                        <button
+                          className="btn btn-sm btn-load-data"
+                          onClick={() => onTableAction(g.target_table_name, 'data_load')}
+                          title="Load data into this table in Snowflake"
+                        >
+                          📥 Load Data
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))

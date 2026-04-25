@@ -139,6 +139,36 @@ body {
 .btn-success { background: #15803d; color: #fff; }
 .btn-success:hover { background: #166534; box-shadow: 0 3px 10px rgba(21,128,61,.35); }
 
+.btn-create-tbl { background: #166534; color: #fff; border-color: #15803d; }
+.btn-create-tbl:hover { background: #14532d; box-shadow: 0 3px 10px rgba(21,128,61,.3); }
+
+.btn-load-data { background: #0369a1; color: #fff; border-color: #0284c7; }
+.btn-load-data:hover { background: #075985; box-shadow: 0 3px 10px rgba(3,105,161,.3); }
+
+/* Snowflake button in FilterBar */
+.btn-sf-ok   { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
+.btn-sf-ok:hover   { background: #bae6fd; }
+.btn-sf-warn { background: #fef9c3; color: #92400e; border: 1px solid #fde68a; }
+.btn-sf-warn:hover { background: #fde68a; }
+.sf-dot {
+  display: inline-block; width: 8px; height: 8px;
+  border-radius: 50%; margin-right: 5px;
+  background: currentColor;
+}
+
+.btn-link {
+  background: none; border: none; color: #1d4ed8;
+  cursor: pointer; text-decoration: underline;
+  font-size: inherit; padding: 0;
+}
+
+/* Per-row action button group */
+.tbl-action-group {
+  display: flex; flex-direction: column; gap: 4px;
+  align-items: stretch;
+}
+.tbl-action-group .btn { justify-content: center; font-size: .77rem; padding: 5px 8px; }
+
 .btn-outline { background: #fff; color: #374151; border-color: #d1d5db; }
 .btn-outline:hover { background: #f3f4f6; }
 
@@ -603,6 +633,27 @@ body {
 .log-time  { white-space: nowrap; color: #64748b; font-size: .78rem; }
 .log-table { font-weight: 600; color: #0f172a; }
 .log-error { font-size: .78rem; color: #dc2626; font-family: monospace; max-width: 200px; word-break: break-word; }
+
+/* ─── Snowflake config form ────────────────────────────────── */
+.sf-test-result {
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: .85rem;
+  font-weight: 500;
+  margin-top: 4px;
+}
+.sf-test-result.ok   { background: #f0fdf4; color: #15803d; border: 1px solid #86efac; }
+.sf-test-result.fail { background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; }
+
+/* ─── TableActionModal status bar ──────────────────────────── */
+.sf-status-bar {
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: .84rem;
+  margin-bottom: 16px;
+}
+.sf-status-bar.ok   { background: #f0fdf4; color: #15803d; border: 1px solid #86efac; }
+.sf-status-bar.warn { background: #fef9c3; color: #92400e; border: 1px solid #fde68a; }
 
 /* ─── Divider ──────────────────────────────────────────────── */
 .divider { height: 1px; background: #e5e7eb; margin: 8px 0 18px; }

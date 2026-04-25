@@ -3,23 +3,22 @@ import React, { useRef } from 'react';
 const MAPPING_TYPES = ['Direct', 'Derived', 'Lookup', 'Constant', 'Expression', 'Transformation', 'Hardcoded'];
 const STATUSES = ['Active', 'Draft', 'Deprecated'];
 
-export default function FilterBar({ filters, onFilterChange, onAddNew, onExport, onImport, onExecute }) {
+export default function FilterBar({
+  filters, onFilterChange,
+  onAddNew, onExport, onImport,
+  onSnowflakeConfig, snowflakeConfigured,
+}) {
   const fileRef = useRef(null);
 
   const set = (key, value) => onFilterChange(prev => ({ ...prev, [key]: value }));
 
   const handleFileChange = (e) => {
     const file = e.target.files[0];
-    if (file) {
-      onImport(file);
-      e.target.value = '';
-    }
+    if (file) { onImport(file); e.target.value = ''; }
   };
 
-  const handleReset = () =>
-    onFilterChange({ search: '', mapping_type: '', status: '' });
-
-  const hasFilters = filters.search || filters.mapping_type || filters.status;
+  const handleReset = () => onFilterChange({ search: '', mapping_type: '', status: '' });
+  const hasFilters  = filters.search || filters.mapping_type || filters.status;
 
   return (
     <div className="filter-bar">
@@ -46,7 +45,6 @@ export default function FilterBar({ filters, onFilterChange, onAddNew, onExport,
         {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
       </select>
 
-      {/* Clear filters */}
       {hasFilters && (
         <button className="btn btn-outline btn-sm" onClick={handleReset} title="Clear filters">
           ✕ Clear
@@ -56,37 +54,26 @@ export default function FilterBar({ filters, onFilterChange, onAddNew, onExport,
       <div className="filter-spacer" />
 
       {/* Import */}
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".csv,.xlsx,.xls"
-        style={{ display: 'none' }}
-        onChange={handleFileChange}
-      />
-      <button
-        className="btn btn-outline btn-sm"
-        onClick={() => fileRef.current.click()}
-        title="Import from Excel / CSV"
-      >
+      <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls"
+        style={{ display: 'none' }} onChange={handleFileChange} />
+      <button className="btn btn-outline btn-sm" onClick={() => fileRef.current.click()}
+        title="Import from Excel / CSV">
         📥 Import
       </button>
 
       {/* Export */}
-      <button
-        className="btn btn-outline btn-sm"
-        onClick={onExport}
-        title="Export to Excel"
-      >
+      <button className="btn btn-outline btn-sm" onClick={onExport} title="Export to Excel">
         📤 Export
       </button>
 
-      {/* Execute */}
+      {/* Snowflake config */}
       <button
-        className="btn btn-execute"
-        onClick={onExecute}
-        title="Create tables or load data from STTM"
+        className={`btn btn-sm ${snowflakeConfigured ? 'btn-sf-ok' : 'btn-sf-warn'}`}
+        onClick={onSnowflakeConfig}
+        title={snowflakeConfigured ? 'Snowflake connected — click to edit' : 'Configure Snowflake connection'}
       >
-        ⚡ Execute
+        <span className="sf-dot" />
+        Snowflake
       </button>
 
       {/* Add New */}

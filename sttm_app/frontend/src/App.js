@@ -2,25 +2,36 @@ import React, { useState, useEffect, useCallback } from 'react';
 import STTMTable from './components/STTMTable';
 import STTMForm from './components/STTMForm';
 import FilterBar from './components/FilterBar';
-import ExecutePanel from './components/ExecutePanel';
+import SnowflakeConfig from './components/SnowflakeConfig';
+import TableActionModal from './components/TableActionModal';
 
 const API = '/api';
 
 export default function App() {
-  const [mappings, setMappings] = useState([]);
-  const [stats, setStats] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [showForm,    setShowForm]    = useState(false);
-  const [showExecute, setShowExecute] = useState(false);
-  const [editingMapping, setEditingMapping] = useState(null);
-  const [filters, setFilters] = useState({ search: '', mapping_type: '', status: '' });
-  const [toast, setToast] = useState(null);
+  const [mappings,        setMappings]        = useState([]);
+  const [stats,           setStats]           = useState({});
+  const [loading,         setLoading]         = useState(true);
+  const [error,           setError]           = useState(null);
+  const [showForm,        setShowForm]        = useState(false);
+  const [showSnowflake,   setShowSnowflake]   = useState(false);
+  const [tableAction,     setTableAction]     = useState(null); // { table, action }
+  const [sfConfigured,    setSfConfigured]    = useState(false);
+  const [editingMapping,  setEditingMapping]  = useState(null);
+  const [filters,         setFilters]         = useState({ search: '', mapping_type: '', status: '' });
+  const [toast,           setToast]           = useState(null);
 
   const notify = (message, type = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
   };
+
+  const checkSnowflakeConfig = useCallback(async () => {
+    try {
+      const res  = await fetch(`${API}/snowflake/config`);
+      const data = await res.json();
+      setSfConfigured(data.is_configured);
+    } catch (_) {}
+  }, []);
 
   const fetchStats = useCallback(async () => {
     try {
@@ -34,9 +45,9 @@ export default function App() {
     setError(null);
     try {
       const params = new URLSearchParams();
-      if (filters.search)       params.append('search', filters.search);
+      if (filters.search)       params.append('search',       filters.search);
       if (filters.mapping_type) params.append('mapping_type', filters.mapping_type);
-      if (filters.status)       params.append('status', filters.status);
+      if (filters.status)       params.append('status',       filters.status);
 
       const res = await fetch(`${API}/mappings?${params}`);
       if (!res.ok) throw new Error(`Server error: ${res.status}`);
@@ -48,23 +59,27 @@ export default function App() {
     }
   }, [filters]);
 
-  useEffect(() => { fetchMappings(); fetchStats(); }, [fetchMappings, fetchStats]);
+  useEffect(() => {
+    fetchMappings();
+    fetchStats();
+    checkSnowflakeConfig();
+  }, [fetchMappings, fetchStats, checkSnowflakeConfig]);
 
-  const handleAddNew = () => { setEditingMapping(null); setShowForm(true); };
-  const handleEdit   = (m)  => { setEditingMapping(m);    setShowForm(true); };
+  const handleAddNew    = ()  => { setEditingMapping(null); setShowForm(true); };
+  const handleEdit      = (m) => { setEditingMapping(m);    setShowForm(true); };
+  const handleTableAction = (tableName, action) => setTableAction({ table: tableName, action });
 
   const handleDuplicate = async (m) => {
     const { id, created_at, updated_at, ...data } = m;
     try {
       const res = await fetch(`${API}/mappings`, {
-        method: 'POST',
+        method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
+        body:    JSON.stringify(data),
       });
       if (!res.ok) throw new Error('Duplicate failed');
       notify('Mapping duplicated');
-      fetchMappings();
-      fetchStats();
+      fetchMappings(); fetchStats();
     } catch (err) { notify(err.message, 'error'); }
   };
 
@@ -74,8 +89,7 @@ export default function App() {
       const res = await fetch(`${API}/mappings/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Delete failed');
       notify('Mapping deleted');
-      fetchMappings();
-      fetchStats();
+      fetchMappings(); fetchStats();
     } catch (err) { notify(err.message, 'error'); }
   };
 
@@ -86,49 +100,38 @@ export default function App() {
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body:    JSON.stringify(formData),
       });
-      if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.error || 'Save failed');
-      }
+      if (!res.ok) { const e = await res.json(); throw new Error(e.error || 'Save failed'); }
       notify(editingMapping ? 'Mapping updated' : 'Mapping created');
       setShowForm(false);
-      fetchMappings();
-      fetchStats();
+      fetchMappings(); fetchStats();
     } catch (err) { notify(err.message, 'error'); }
   };
 
   const handleExport = async () => {
     try {
       notify('Preparing download…', 'info');
-      const res = await fetch(`${API}/mappings/export`);
+      const res  = await fetch(`${API}/mappings/export`);
       if (!res.ok) throw new Error('Export failed');
       const blob = await res.blob();
       const url  = URL.createObjectURL(blob);
       const a    = document.createElement('a');
-      a.href     = url;
-      a.download = 'STTM_Mappings.xlsx';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      a.href = url; a.download = 'STTM_Mappings.xlsx';
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a); URL.revokeObjectURL(url);
       notify('Downloaded STTM_Mappings.xlsx');
-    } catch (err) {
-      notify(err.message, 'error');
-    }
+    } catch (err) { notify(err.message, 'error'); }
   };
 
   const handleImport = async (file) => {
-    const fd = new FormData();
-    fd.append('file', file);
+    const fd = new FormData(); fd.append('file', file);
     try {
-      const res = await fetch(`${API}/mappings/import`, { method: 'POST', body: fd });
+      const res  = await fetch(`${API}/mappings/import`, { method: 'POST', body: fd });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Import failed');
       notify(data.message, 'success');
-      fetchMappings();
-      fetchStats();
+      fetchMappings(); fetchStats();
     } catch (err) { notify(err.message, 'error'); }
   };
 
@@ -169,10 +172,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* Toast */}
       {toast && <div className={`toast ${toast.type}`}>{toast.message}</div>}
 
-      {/* Main */}
       <main className="app-main">
         <FilterBar
           filters={filters}
@@ -180,14 +181,12 @@ export default function App() {
           onAddNew={handleAddNew}
           onExport={handleExport}
           onImport={handleImport}
-          onExecute={() => setShowExecute(true)}
+          onSnowflakeConfig={() => setShowSnowflake(true)}
+          snowflakeConfigured={sfConfigured}
         />
 
         {loading ? (
-          <div className="loading-wrap">
-            <div className="spinner" />
-            Loading mappings…
-          </div>
+          <div className="loading-wrap"><div className="spinner" /> Loading mappings…</div>
         ) : error ? (
           <div className="error-box">⚠ {error}</div>
         ) : (
@@ -196,11 +195,12 @@ export default function App() {
             onEdit={handleEdit}
             onDelete={handleDelete}
             onDuplicate={handleDuplicate}
+            onTableAction={handleTableAction}
           />
         )}
       </main>
 
-      {/* Form modal */}
+      {/* Add / Edit mapping */}
       {showForm && (
         <STTMForm
           mapping={editingMapping}
@@ -209,12 +209,24 @@ export default function App() {
         />
       )}
 
-      {/* Execute panel */}
-      {showExecute && (
-        <ExecutePanel
-          mappings={mappings}
-          onClose={() => setShowExecute(false)}
+      {/* Snowflake configuration */}
+      {showSnowflake && (
+        <SnowflakeConfig
+          onClose={() => setShowSnowflake(false)}
           onNotify={notify}
+          onSaved={checkSnowflakeConfig}
+        />
+      )}
+
+      {/* Per-table create / load modal */}
+      {tableAction && (
+        <TableActionModal
+          tableName={tableAction.table}
+          action={tableAction.action}
+          snowflakeConfigured={sfConfigured}
+          onClose={() => setTableAction(null)}
+          onNotify={notify}
+          onOpenSnowflakeConfig={() => { setTableAction(null); setShowSnowflake(true); }}
         />
       )}
     </div>
