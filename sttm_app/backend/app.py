@@ -8,8 +8,8 @@ import sqlite3
 import io
 import os
 import re
-import pathlib
-import tempfile
+import time as _time
+import requests as _req
 
 load_dotenv()
 
@@ -85,8 +85,8 @@ class ExecutionLog(db.Model):
         }
 
 
-def _get_snowflake_conn():
-    """Return an open snowflake.connector connection using settings from .env."""
+def _sf_cfg():
+    """Read Snowflake connection settings from .env."""
     account   = os.environ.get('SNOWFLAKE_ACCOUNT',  '').strip()
     user      = os.environ.get('SNOWFLAKE_USER',     '').strip()
     password  = os.environ.get('SNOWFLAKE_PASSWORD', '').strip()
@@ -94,32 +94,96 @@ def _get_snowflake_conn():
     warehouse = os.environ.get('SNOWFLAKE_WAREHOUSE','').strip()
     database  = os.environ.get('SNOWFLAKE_DATABASE', 'SF_DB').strip()
     schema    = os.environ.get('SNOWFLAKE_SCHEMA',   'PUBLIC').strip()
+    if not account or not user or not password:
+        raise RuntimeError(
+            'SNOWFLAKE_ACCOUNT, SNOWFLAKE_USER and SNOWFLAKE_PASSWORD must be set in .env'
+        )
+    return dict(account=account, user=user, password=password,
+                role=role, warehouse=warehouse, database=database, schema=schema)
 
-    if not user or not password:
-        raise RuntimeError('SNOWFLAKE_USER and SNOWFLAKE_PASSWORD must be set in .env')
-    if not account:
-        raise RuntimeError('SNOWFLAKE_ACCOUNT must be set in .env')
 
-    import snowflake.connector
-    params = dict(account=account, user=user, password=password,
-                  database=database, schema=schema)
-    if role:      params['role']      = role
-    if warehouse: params['warehouse'] = warehouse
-    return snowflake.connector.connect(**params)
+class _SFSession:
+    """
+    Lightweight Snowflake session over plain HTTPS (no proprietary connector).
+    Uses the Snowflake REST API: login → execute → logout.
+    """
+    _TIMEOUT = 60
+
+    def __init__(self):
+        c = _sf_cfg()
+        self._base = f"https://{c['account']}.snowflakecomputing.com"
+
+        qp = {}
+        if c['warehouse']: qp['warehouse']    = c['warehouse']
+        if c['role']:      qp['roleName']     = c['role']
+        if c['database']:  qp['databaseName'] = c['database']
+        if c['schema']:    qp['schemaName']   = c['schema']
+
+        r = _req.post(
+            f"{self._base}/session/v1/login-request",
+            json={'data': {
+                'CLIENT_APP_ID':      'sttm_app',
+                'CLIENT_APP_VERSION': '1.0',
+                'LOGIN_NAME':  c['user'],
+                'PASSWORD':    c['password'],
+                'ACCOUNT_NAME': c['account'],
+            }},
+            params=qp,
+            timeout=self._TIMEOUT,
+        )
+        d = r.json()
+        if not d.get('success'):
+            raise RuntimeError(
+                f"Snowflake login failed: {d.get('message') or f'HTTP {r.status_code}'}"
+            )
+        self._token = d['data']['token']
+
+    def _h(self):
+        return {
+            'Authorization': f'Snowflake Token="{self._token}"',
+            'Content-Type':  'application/json',
+        }
+
+    def _query(self, sql):
+        return _req.post(
+            f"{self._base}/queries/v1/query-request",
+            headers=self._h(),
+            json={'sqlText': sql, 'asyncExec': False,
+                  'sequenceId': int(_time.time() * 1000)},
+            timeout=self._TIMEOUT,
+        ).json()
+
+    def execute(self, sql):
+        """Run DDL/DML. Returns (rows_affected, error)."""
+        d = self._query(sql)
+        if not d.get('success'):
+            return 0, d.get('message') or 'Unknown Snowflake error'
+        data = d.get('data') or {}
+        rows = data.get('finalDatabaseRowCount') or data.get('rowCount') or 0
+        return int(rows), None
+
+    def fetchall(self, sql):
+        """Run SELECT. Returns list of row lists."""
+        d = self._query(sql)
+        if not d.get('success'):
+            raise RuntimeError(d.get('message') or 'Unknown Snowflake error')
+        return (d.get('data') or {}).get('rowset', [])
+
+    def close(self):
+        try:
+            _req.delete(f"{self._base}/session", headers=self._h(), timeout=5)
+        except Exception:
+            pass
+
+    def __enter__(self):  return self
+    def __exit__(self, *_): self.close()
 
 
 def run_sql_on_snowflake(sql_statement):
-    """Execute one SQL statement on Snowflake.
-    Returns (rows_affected: int, error: str|None).
-    """
+    """Execute one SQL statement on Snowflake. Returns (rows_affected, error)."""
     try:
-        conn   = _get_snowflake_conn()
-        cursor = conn.cursor()
-        cursor.execute(sql_statement)
-        rows = max(cursor.rowcount, 0)
-        cursor.close()
-        conn.close()
-        return rows, None
+        with _SFSession() as sf:
+            return sf.execute(sql_statement)
     except Exception as exc:
         return 0, str(exc)
 
@@ -746,19 +810,20 @@ def get_execution_logs():
 @app.route('/api/snowflake/tables', methods=['GET'])
 def get_snowflake_tables():
     """Return table names that exist in the configured Snowflake schema."""
-    database = os.environ.get('SNOWFLAKE_DATABASE', 'SF_DB').strip()
-    schema   = os.environ.get('SNOWFLAKE_SCHEMA',   'PUBLIC').strip()
     try:
-        conn   = _get_snowflake_conn()
-        cursor = conn.cursor()
-        cursor.execute(
-            f"SELECT TABLE_NAME FROM {database}.INFORMATION_SCHEMA.TABLES "
-            f"WHERE TABLE_SCHEMA = '{schema.upper()}' ORDER BY TABLE_NAME"
-        )
-        tables = [row[0] for row in cursor.fetchall()]
-        cursor.close()
-        conn.close()
-        return jsonify({'tables': tables})
+        cfg = _sf_cfg()
+    except RuntimeError as exc:
+        return jsonify({'tables': [], 'error': str(exc)})
+
+    database = cfg['database']
+    schema   = cfg['schema']
+    try:
+        with _SFSession() as sf:
+            rows = sf.fetchall(
+                f"SELECT TABLE_NAME FROM {database}.INFORMATION_SCHEMA.TABLES "
+                f"WHERE TABLE_SCHEMA = '{schema.upper()}' ORDER BY TABLE_NAME"
+            )
+        return jsonify({'tables': [r[0] for r in rows]})
     except Exception as exc:
         return jsonify({'tables': [], 'error': str(exc)})
 
@@ -850,6 +915,23 @@ def _build_copy_sql(table_name, stage_path, file_format, delimiter, skip_header,
     )
 
 
+_BATCH_SIZE = 500  # rows per INSERT batch for local file uploads
+
+
+def _df_to_sql_value(v):
+    """Convert a pandas cell value to a SQL literal."""
+    if v is None:
+        return 'NULL'
+    try:
+        if pd.isna(v):
+            return 'NULL'
+    except (TypeError, ValueError):
+        pass
+    if isinstance(v, (int, float)):
+        return str(v)
+    return "'" + str(v).replace("'", "''") + "'"
+
+
 @app.route('/api/execute/stage-load', methods=['POST'])
 def execute_stage_load():
     table_name  = request.form.get('table_name',  '').strip()
@@ -857,60 +939,85 @@ def execute_stage_load():
     stage_path  = request.form.get('stage_path',  '').strip()
     file_format = request.form.get('file_format', 'CSV').upper()
     delimiter   = request.form.get('delimiter',   ',')
-    skip_header = request.form.get('skip_header', '1')
+    skip_header = int(request.form.get('skip_header', '1'))
     on_error    = request.form.get('on_error',    'ABORT_STATEMENT')
     purge       = request.form.get('purge', 'false').lower() == 'true'
 
     if not table_name:
         return jsonify({'error': 'table_name is required'}), 400
 
-    tmp_path = None
     try:
-        conn   = _get_snowflake_conn()
-        cursor = conn.cursor()
-        sql    = ''
-        rows   = 0
-
         if source_type == 'local':
-            f = request.files.get('file')
-            if not f:
+            # ── Read file with pandas → batched INSERT (no PUT needed) ──
+            f_obj = request.files.get('file')
+            if not f_obj:
                 return jsonify({'error': 'No file provided for local source'}), 400
 
-            suffix = pathlib.Path(f.filename).suffix or '.dat'
-            fd, tmp_path = tempfile.mkstemp(suffix=suffix)
-            os.close(fd)
-            f.save(tmp_path)
+            try:
+                if file_format == 'CSV':
+                    df = pd.read_csv(f_obj, sep=delimiter,
+                                     header=0 if skip_header else None,
+                                     keep_default_na=False, na_values=[])
+                elif file_format == 'JSON':
+                    df = pd.read_json(f_obj)
+                elif file_format == 'PARQUET':
+                    df = pd.read_parquet(f_obj)
+                else:
+                    return jsonify({
+                        'error': f'{file_format} local upload not supported; '
+                                 'use Stage/URL source for this format'
+                    }), 400
+            except Exception as e:
+                return jsonify({'error': f'Failed to read file: {e}'}), 400
 
-            stage_loc = f'@~/sttm_load/{table_name}/'
-            tmp_uri   = pathlib.Path(tmp_path).as_uri()
-            cursor.execute(
-                f"PUT {tmp_uri} {stage_loc} AUTO_COMPRESS=FALSE OVERWRITE=TRUE"
-            )
-            sql = _build_copy_sql(table_name, stage_loc, file_format,
-                                  delimiter, skip_header, on_error, purge)
-            cursor.execute(sql)
-            rows = max(cursor.rowcount, 0)
-            cursor.execute(f'REMOVE {stage_loc}')
+            if df.empty:
+                return jsonify({'status': 'success', 'rows_affected': 0,
+                                'sql': f'-- {table_name}: file was empty'})
+
+            rows_inserted = 0
+            with _SFSession() as sf:
+                for i in range(0, len(df), _BATCH_SIZE):
+                    chunk = df.iloc[i:i + _BATCH_SIZE]
+                    value_rows = []
+                    for _, row in chunk.iterrows():
+                        value_rows.append(
+                            '(' + ', '.join(_df_to_sql_value(v) for v in row) + ')'
+                        )
+                    batch_sql = f"INSERT INTO {table_name} VALUES\n" + ',\n'.join(value_rows)
+                    _, err = sf.execute(batch_sql)
+                    if err:
+                        raise RuntimeError(err)
+                    rows_inserted += len(chunk)
+
+            sql_desc = f'INSERT INTO {table_name} ({rows_inserted} rows, batch mode)'
+            log = ExecutionLog(action='stage_load', target_table=table_name,
+                               status='success', sql_executed=sql_desc,
+                               rows_affected=rows_inserted)
+            db.session.add(log)
+            db.session.commit()
+            return jsonify({'status': 'success', 'rows_affected': rows_inserted, 'sql': sql_desc})
 
         elif source_type == 'stage':
+            # ── COPY INTO from Snowflake stage / external URL ──
             if not stage_path:
                 return jsonify({'error': 'stage_path is required for stage source'}), 400
             sql = _build_copy_sql(table_name, stage_path, file_format,
-                                  delimiter, skip_header, on_error, purge)
-            cursor.execute(sql)
-            rows = max(cursor.rowcount, 0)
+                                  str(delimiter), str(skip_header), on_error, purge)
+            with _SFSession() as sf:
+                rows, err = sf.execute(sql)
+
+            status = 'failed' if err else 'success'
+            log = ExecutionLog(action='stage_load', target_table=table_name,
+                               status=status, sql_executed=sql,
+                               rows_affected=rows, error_message=err)
+            db.session.add(log)
+            db.session.commit()
+            if err:
+                return jsonify({'status': 'failed', 'error': err, 'sql': sql}), 500
+            return jsonify({'status': 'success', 'rows_affected': rows, 'sql': sql})
 
         else:
             return jsonify({'error': f'Unknown source_type: {source_type}'}), 400
-
-        cursor.close()
-        conn.close()
-
-        log = ExecutionLog(action='stage_load', target_table=table_name,
-                           status='success', sql_executed=sql, rows_affected=rows)
-        db.session.add(log)
-        db.session.commit()
-        return jsonify({'status': 'success', 'rows_affected': rows, 'sql': sql})
 
     except Exception as exc:
         err_str = str(exc)
@@ -920,13 +1027,6 @@ def execute_stage_load():
         db.session.add(log)
         db.session.commit()
         return jsonify({'status': 'failed', 'error': err_str}), 500
-
-    finally:
-        if tmp_path:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
 
 
 if __name__ == '__main__':
