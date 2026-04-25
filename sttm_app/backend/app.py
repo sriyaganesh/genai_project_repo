@@ -8,6 +8,8 @@ import sqlite3
 import io
 import os
 import re
+import pathlib
+import tempfile
 
 load_dotenv()
 
@@ -739,6 +741,133 @@ def get_execution_logs():
             .order_by(ExecutionLog.executed_at.desc())
             .limit(200).all())
     return jsonify([l.to_dict() for l in logs])
+
+
+@app.route('/api/tables', methods=['GET'])
+def get_tables():
+    """Return all distinct target tables with total and active mapping counts."""
+    rows = db.session.query(
+        STTMMapping.target_table_name,
+        db.func.count(STTMMapping.id).label('total'),
+        db.func.sum(
+            db.case((db.func.upper(STTMMapping.status) == 'ACTIVE', 1), else_=0)
+        ).label('active'),
+    ).group_by(STTMMapping.target_table_name).order_by(STTMMapping.target_table_name).all()
+
+    return jsonify([{
+        'table_name':      r.target_table_name,
+        'total_mappings':  r.total,
+        'active_mappings': int(r.active or 0),
+    } for r in rows])
+
+
+def _build_copy_sql(table_name, stage_path, file_format, delimiter, skip_header, on_error, purge):
+    fmt = file_format.upper()
+    if fmt == 'CSV':
+        safe_delim = delimiter.replace("'", "\\'")
+        fmt_clause = (
+            f"FILE_FORMAT = (TYPE='CSV' FIELD_DELIMITER='{safe_delim}' "
+            f"SKIP_HEADER={skip_header} NULL_IF=('NULL','null','') "
+            f"EMPTY_FIELD_AS_NULL=TRUE TRIM_SPACE=TRUE)"
+        )
+    elif fmt == 'JSON':
+        fmt_clause = "FILE_FORMAT = (TYPE='JSON' STRIP_OUTER_ARRAY=TRUE)"
+    elif fmt == 'PARQUET':
+        fmt_clause = "FILE_FORMAT = (TYPE='PARQUET')"
+    elif fmt == 'ORC':
+        fmt_clause = "FILE_FORMAT = (TYPE='ORC')"
+    elif fmt == 'AVRO':
+        fmt_clause = "FILE_FORMAT = (TYPE='AVRO')"
+    else:
+        fmt_clause = f"FILE_FORMAT = (TYPE='{fmt}')"
+
+    purge_clause = 'PURGE=TRUE' if purge else 'PURGE=FALSE'
+    return (
+        f"COPY INTO {table_name}\n"
+        f"FROM {stage_path}\n"
+        f"{fmt_clause}\n"
+        f"ON_ERROR='{on_error}'\n"
+        f"{purge_clause};"
+    )
+
+
+@app.route('/api/execute/stage-load', methods=['POST'])
+def execute_stage_load():
+    table_name  = request.form.get('table_name',  '').strip()
+    source_type = request.form.get('source_type', 'local')
+    stage_path  = request.form.get('stage_path',  '').strip()
+    file_format = request.form.get('file_format', 'CSV').upper()
+    delimiter   = request.form.get('delimiter',   ',')
+    skip_header = request.form.get('skip_header', '1')
+    on_error    = request.form.get('on_error',    'ABORT_STATEMENT')
+    purge       = request.form.get('purge', 'false').lower() == 'true'
+
+    if not table_name:
+        return jsonify({'error': 'table_name is required'}), 400
+
+    tmp_path = None
+    try:
+        conn   = _get_snowflake_conn()
+        cursor = conn.cursor()
+        sql    = ''
+        rows   = 0
+
+        if source_type == 'local':
+            f = request.files.get('file')
+            if not f:
+                return jsonify({'error': 'No file provided for local source'}), 400
+
+            suffix = pathlib.Path(f.filename).suffix or '.dat'
+            fd, tmp_path = tempfile.mkstemp(suffix=suffix)
+            os.close(fd)
+            f.save(tmp_path)
+
+            stage_loc = f'@~/sttm_load/{table_name}/'
+            tmp_uri   = pathlib.Path(tmp_path).as_uri()
+            cursor.execute(
+                f"PUT {tmp_uri} {stage_loc} AUTO_COMPRESS=FALSE OVERWRITE=TRUE"
+            )
+            sql = _build_copy_sql(table_name, stage_loc, file_format,
+                                  delimiter, skip_header, on_error, purge)
+            cursor.execute(sql)
+            rows = max(cursor.rowcount, 0)
+            cursor.execute(f'REMOVE {stage_loc}')
+
+        elif source_type == 'stage':
+            if not stage_path:
+                return jsonify({'error': 'stage_path is required for stage source'}), 400
+            sql = _build_copy_sql(table_name, stage_path, file_format,
+                                  delimiter, skip_header, on_error, purge)
+            cursor.execute(sql)
+            rows = max(cursor.rowcount, 0)
+
+        else:
+            return jsonify({'error': f'Unknown source_type: {source_type}'}), 400
+
+        cursor.close()
+        conn.close()
+
+        log = ExecutionLog(action='stage_load', target_table=table_name,
+                           status='success', sql_executed=sql, rows_affected=rows)
+        db.session.add(log)
+        db.session.commit()
+        return jsonify({'status': 'success', 'rows_affected': rows, 'sql': sql})
+
+    except Exception as exc:
+        err_str = str(exc)
+        log = ExecutionLog(action='stage_load', target_table=table_name,
+                           status='failed', sql_executed='', rows_affected=0,
+                           error_message=err_str)
+        db.session.add(log)
+        db.session.commit()
+        return jsonify({'status': 'failed', 'error': err_str}), 500
+
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
 
 if __name__ == '__main__':

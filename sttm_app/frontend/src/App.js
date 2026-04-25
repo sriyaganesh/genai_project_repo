@@ -3,10 +3,12 @@ import STTMTable from './components/STTMTable';
 import STTMForm from './components/STTMForm';
 import FilterBar from './components/FilterBar';
 import TableActionModal from './components/TableActionModal';
+import TableOperationsTab from './components/TableOperationsTab';
 
 const API = '/api';
 
 export default function App() {
+  const [activeTab,       setActiveTab]       = useState('operations');
   const [mappings,        setMappings]        = useState([]);
   const [stats,           setStats]           = useState({});
   const [loading,         setLoading]         = useState(true);
@@ -178,28 +180,52 @@ export default function App() {
 
       {toast && <div className={`toast ${toast.type}`}>{toast.message}</div>}
 
-      <main className="app-main">
-        <FilterBar
-          filters={filters}
-          onFilterChange={setFilters}
-          onAddNew={handleAddNew}
-          onExport={handleExport}
-          onImport={handleImport}
-        />
+      {/* Tab navigation */}
+      <nav className="app-nav-tabs">
+        <div className="app-nav-inner">
+          <button
+            className={`app-nav-tab ${activeTab === 'operations' ? 'active' : ''}`}
+            onClick={() => setActiveTab('operations')}
+          >
+            ⚡ Table Operations
+          </button>
+          <button
+            className={`app-nav-tab ${activeTab === 'mappings' ? 'active' : ''}`}
+            onClick={() => setActiveTab('mappings')}
+          >
+            🗂 STTM Mappings
+          </button>
+        </div>
+      </nav>
 
-        {loading ? (
-          <div className="loading-wrap"><div className="spinner" /> Loading mappings…</div>
-        ) : error ? (
-          <div className="error-box">⚠ {error}</div>
+      <main className="app-main">
+        {activeTab === 'operations' ? (
+          <TableOperationsTab onNotify={notify} />
         ) : (
-          <STTMTable
-            mappings={mappings}
-            onEdit={handleEdit}
-            onDelete={handleDelete}
-            onDuplicate={handleDuplicate}
-            onTableAction={handleTableAction}
-            onBulkDelete={handleBulkDelete}
-          />
+          <>
+            <FilterBar
+              filters={filters}
+              onFilterChange={setFilters}
+              onAddNew={handleAddNew}
+              onExport={handleExport}
+              onImport={handleImport}
+            />
+
+            {loading ? (
+              <div className="loading-wrap"><div className="spinner" /> Loading mappings…</div>
+            ) : error ? (
+              <div className="error-box">⚠ {error}</div>
+            ) : (
+              <STTMTable
+                mappings={mappings}
+                onEdit={handleEdit}
+                onDelete={handleDelete}
+                onDuplicate={handleDuplicate}
+                onTableAction={handleTableAction}
+                onBulkDelete={handleBulkDelete}
+              />
+            )}
+          </>
         )}
       </main>
 
