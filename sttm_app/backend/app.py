@@ -743,6 +743,59 @@ def get_execution_logs():
     return jsonify([l.to_dict() for l in logs])
 
 
+@app.route('/api/snowflake/tables', methods=['GET'])
+def get_snowflake_tables():
+    """Return table names that exist in the configured Snowflake schema."""
+    database = os.environ.get('SNOWFLAKE_DATABASE', 'SF_DB').strip()
+    schema   = os.environ.get('SNOWFLAKE_SCHEMA',   'PUBLIC').strip()
+    try:
+        conn   = _get_snowflake_conn()
+        cursor = conn.cursor()
+        cursor.execute(
+            f"SELECT TABLE_NAME FROM {database}.INFORMATION_SCHEMA.TABLES "
+            f"WHERE TABLE_SCHEMA = '{schema.upper()}' ORDER BY TABLE_NAME"
+        )
+        tables = [row[0] for row in cursor.fetchall()]
+        cursor.close()
+        conn.close()
+        return jsonify({'tables': tables})
+    except Exception as exc:
+        return jsonify({'tables': [], 'error': str(exc)})
+
+
+@app.route('/api/execute/run-sql', methods=['POST'])
+def execute_run_sql():
+    """Execute one or more DDL/DML statements supplied as raw SQL text."""
+    data     = request.json or {}
+    sql_text = data.get('sql', '').strip()
+    if not sql_text:
+        return jsonify({'error': 'No SQL provided'}), 400
+
+    # Split on semicolons; skip blank lines and pure-comment statements
+    raw_stmts = [s.strip() for s in sql_text.split(';') if s.strip()]
+    statements = [s for s in raw_stmts if not s.lstrip().startswith('--')]
+
+    if not statements:
+        return jsonify({'error': 'No executable statements found (all lines are comments)'}), 400
+
+    results = []
+    for stmt in statements:
+        rows, error = run_sql_on_snowflake(stmt)
+        status = 'failed' if error else 'success'
+        log = ExecutionLog(
+            action='create_tables', target_table='(manual DDL)',
+            status=status, sql_executed=stmt,
+            rows_affected=rows, error_message=error,
+        )
+        db.session.add(log)
+        results.append({'status': status, 'rows_affected': rows, 'error': error, 'sql': stmt})
+
+    db.session.commit()
+    failed = sum(1 for r in results if r['status'] == 'failed')
+    overall = 'failed' if failed == len(results) else ('partial' if failed else 'success')
+    return jsonify({'status': overall, 'total': len(results), 'failed': failed, 'results': results})
+
+
 @app.route('/api/tables', methods=['GET'])
 def get_tables():
     """Return all distinct target tables with total and active mapping counts."""

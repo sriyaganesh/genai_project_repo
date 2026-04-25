@@ -3,18 +3,24 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 const API = '/api';
 
 export default function TableOperationsTab({ onNotify }) {
-  // ── Shared table list ───────────────────────────────────────────
+  // ── Shared table list ──────────────────────────────────────────
   const [tables,        setTables]        = useState([]);
   const [tablesLoading, setTablesLoading] = useState(true);
 
-  // ── Create Tables section ───────────────────────────────────────
-  const [selectedTables, setSelectedTables] = useState(new Set());
-  const [createLoading,  setCreateLoading]  = useState(false);
-  const [previewSql,     setPreviewSql]     = useState([]);
-  const [showPreview,    setShowPreview]    = useState(false);
-  const [createResults,  setCreateResults]  = useState([]);
+  // Snowflake existing tables (null = not yet fetched)
+  const [sfTables,  setSfTables]  = useState(null);
+  const [sfLoading, setSfLoading] = useState(false);
 
-  // ── Load Stage Data section ─────────────────────────────────────
+  // ── Create section ─────────────────────────────────────────────
+  const [createMode,   setCreateMode]   = useState('generate'); // 'generate' | 'upload'
+  const [selectedTbls, setSelectedTbls] = useState(new Set());
+  const [ddlSql,       setDdlSql]       = useState('');
+  const [ddlFile,      setDdlFile]      = useState(null);
+  const [genLoading,   setGenLoading]   = useState(false);
+  const [execLoading,  setExecLoading]  = useState(false);
+  const [execResults,  setExecResults]  = useState(null);
+
+  // ── Load Stage section ─────────────────────────────────────────
   const [loadTable,   setLoadTable]   = useState('');
   const [sourceType,  setSourceType]  = useState('local');
   const [stagePath,   setStagePath]   = useState('');
@@ -27,98 +33,138 @@ export default function TableOperationsTab({ onNotify }) {
   const [loadLoading, setLoadLoading] = useState(false);
   const [loadResult,  setLoadResult]  = useState(null);
 
-  const fileInputRef = useRef(null);
+  const ddlFileRef  = useRef(null);
+  const loadFileRef = useRef(null);
   const selectAllRef = useRef(null);
 
+  // ── Data fetching ──────────────────────────────────────────────
   const fetchTables = useCallback(async () => {
     setTablesLoading(true);
     try {
       const res = await fetch(`${API}/tables`);
       setTables(await res.json());
     } catch {
-      onNotify('Failed to load tables', 'error');
+      onNotify('Failed to load STTM tables', 'error');
     } finally {
       setTablesLoading(false);
     }
   }, [onNotify]);
 
+  const fetchSnowflakeTables = useCallback(async () => {
+    setSfLoading(true);
+    try {
+      const res  = await fetch(`${API}/snowflake/tables`);
+      const data = await res.json();
+      if (data.error) {
+        onNotify(`Snowflake check failed: ${data.error}`, 'error');
+        setSfTables([]);
+      } else {
+        setSfTables(data.tables || []);
+        onNotify(
+          `${(data.tables || []).length} existing table${(data.tables||[]).length !== 1 ? 's' : ''} found in Snowflake`,
+          'info',
+        );
+      }
+    } catch (err) {
+      onNotify(`Snowflake check failed: ${err.message}`, 'error');
+      setSfTables([]);
+    } finally {
+      setSfLoading(false);
+    }
+  }, [onNotify]);
+
   useEffect(() => { fetchTables(); }, [fetchTables]);
 
-  // Keep indeterminate state on the select-all checkbox
+  // ── Derive list of "new" tables (not yet in Snowflake) ─────────
+  const sfSet = sfTables
+    ? new Set(sfTables.map(n => n.toUpperCase()))
+    : null;
+
+  const visibleTables = sfSet
+    ? tables.filter(t => !sfSet.has(t.table_name.toUpperCase()))
+    : tables;
+
+  // Keep indeterminate state on select-all checkbox
   useEffect(() => {
     const el = selectAllRef.current;
     if (!el) return;
-    el.indeterminate = selectedTables.size > 0 && selectedTables.size < tables.length;
-  }, [selectedTables, tables]);
+    el.indeterminate = selectedTbls.size > 0 && selectedTbls.size < visibleTables.length;
+  }, [selectedTbls, visibleTables]);
 
-  // ── Create helpers ──────────────────────────────────────────────
-  const allSelected  = tables.length > 0 && selectedTables.size === tables.length;
+  const allSelected = visibleTables.length > 0 && selectedTbls.size === visibleTables.length;
 
   const toggleAll = () => {
-    setSelectedTables(allSelected ? new Set() : new Set(tables.map(t => t.table_name)));
+    setSelectedTbls(allSelected ? new Set() : new Set(visibleTables.map(t => t.table_name)));
   };
-
   const toggleTable = (name) => {
-    const next = new Set(selectedTables);
+    const next = new Set(selectedTbls);
     next.has(name) ? next.delete(name) : next.add(name);
-    setSelectedTables(next);
+    setSelectedTbls(next);
   };
 
-  const handlePreview = async () => {
-    if (!selectedTables.size) return;
-    setCreateLoading(true);
+  // ── Generate DDL from STTM ─────────────────────────────────────
+  const handleGenerate = async () => {
+    if (!selectedTbls.size) { onNotify('Select at least one table', 'error'); return; }
+    setGenLoading(true);
     try {
       const res  = await fetch(`${API}/execute/preview`, {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ action: 'create_tables', tables: [...selectedTables] }),
-      });
-      setPreviewSql(await res.json());
-      setShowPreview(true);
-      setCreateResults([]);
-    } catch (err) {
-      onNotify(err.message, 'error');
-    } finally {
-      setCreateLoading(false);
-    }
-  };
-
-  const handleCreate = async () => {
-    if (!selectedTables.size) return;
-    setCreateLoading(true);
-    setCreateResults([]);
-    setShowPreview(false);
-    try {
-      const res  = await fetch(`${API}/execute/run`, {
-        method:  'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ action: 'create_tables', tables: [...selectedTables] }),
+        body:    JSON.stringify({ action: 'create_tables', tables: [...selectedTbls] }),
       });
       const data = await res.json();
-      setCreateResults(data);
-      const failed = data.filter(r => r.status === 'failed').length;
-      onNotify(
-        failed === 0
-          ? `${data.length} table${data.length !== 1 ? 's' : ''} created`
-          : `${data.length - failed} created, ${failed} failed`,
-        failed === 0 ? 'success' : 'error',
-      );
+      setDdlSql(data.map(r => r.sql).join('\n\n'));
+      setExecResults(null);
     } catch (err) {
       onNotify(err.message, 'error');
     } finally {
-      setCreateLoading(false);
+      setGenLoading(false);
     }
   };
 
-  // ── Load helpers ────────────────────────────────────────────────
+  // ── Upload DDL file ────────────────────────────────────────────
+  const handleDdlFileChange = (file) => {
+    if (!file) return;
+    setDdlFile(file);
+    const reader = new FileReader();
+    reader.onload = (e) => { setDdlSql(e.target.result || ''); setExecResults(null); };
+    reader.readAsText(file);
+  };
+
+  // ── Execute raw DDL in Snowflake ───────────────────────────────
+  const handleExecuteDdl = async () => {
+    if (!ddlSql.trim()) { onNotify('DDL editor is empty', 'error'); return; }
+    setExecLoading(true);
+    setExecResults(null);
+    try {
+      const res  = await fetch(`${API}/execute/run-sql`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ sql: ddlSql }),
+      });
+      const data = await res.json();
+      setExecResults(data);
+      const msg =
+        data.status === 'success' ? `${data.total} statement${data.total !== 1 ? 's' : ''} executed`
+        : data.status === 'partial' ? `${data.total - data.failed} succeeded, ${data.failed} failed`
+        : data.error || 'Execution failed';
+      onNotify(msg, data.status === 'success' ? 'success' : 'error');
+      if (sfTables !== null) fetchSnowflakeTables(); // refresh to hide newly created tables
+    } catch (err) {
+      onNotify(err.message, 'error');
+    } finally {
+      setExecLoading(false);
+    }
+  };
+
+  // ── Stage load ─────────────────────────────────────────────────
   const handleLoad = async () => {
-    if (!loadTable)                             { onNotify('Select a target table', 'error');       return; }
-    if (sourceType === 'local' && !loadFile)    { onNotify('Select a file to upload', 'error');     return; }
-    if (sourceType === 'stage' && !stagePath.trim()) { onNotify('Enter a stage or URL path', 'error'); return; }
+    if (!loadTable)                                  { onNotify('Select a target table', 'error');      return; }
+    if (sourceType === 'local' && !loadFile)         { onNotify('Select a file to upload', 'error');    return; }
+    if (sourceType === 'stage' && !stagePath.trim()) { onNotify('Enter a stage or URL path', 'error');  return; }
 
     setLoadLoading(true);
     setLoadResult(null);
-
     const fd = new FormData();
     fd.append('table_name',  loadTable);
     fd.append('source_type', sourceType);
@@ -127,8 +173,8 @@ export default function TableOperationsTab({ onNotify }) {
     fd.append('skip_header', skipHeader ? '1' : '0');
     fd.append('on_error',    onError);
     fd.append('purge',       purge ? 'true' : 'false');
-    if (sourceType === 'local' && loadFile)   fd.append('file', loadFile);
-    if (sourceType === 'stage')               fd.append('stage_path', stagePath.trim());
+    if (sourceType === 'local' && loadFile) fd.append('file', loadFile);
+    if (sourceType === 'stage')             fd.append('stage_path', stagePath.trim());
 
     try {
       const res  = await fetch(`${API}/execute/stage-load`, { method: 'POST', body: fd });
@@ -147,135 +193,227 @@ export default function TableOperationsTab({ onNotify }) {
     }
   };
 
-  // ── Drag & drop ─────────────────────────────────────────────────
-  const handleDrop = (e) => {
-    e.preventDefault();
-    const f = e.dataTransfer.files[0];
-    if (f) setLoadFile(f);
-  };
-
+  // ── Render ─────────────────────────────────────────────────────
   return (
     <div className="ops-tab">
       <div className="ops-panels">
 
-        {/* ══════════════ Create Tables ══════════════ */}
+        {/* ═══════════════════ CREATE TABLES ═══════════════════ */}
         <div className="ops-panel">
           <div className="ops-panel-header">
             <span className="ops-panel-icon">🏗</span>
             <div>
               <div className="ops-panel-title">Create Tables</div>
-              <div className="ops-panel-sub">Generate DDL and create tables in Snowflake</div>
+              <div className="ops-panel-sub">Upload a DDL script or auto-generate from STTM mappings</div>
             </div>
           </div>
 
-          {tablesLoading ? (
-            <div className="loading-wrap"><div className="spinner" /> Loading…</div>
-          ) : tables.length === 0 ? (
-            <div className="ops-empty">No target tables found. Import an STTM first.</div>
-          ) : (
-            <>
-              {/* Checklist */}
-              <div className="ops-table-list">
-                <div className="ops-list-header">
-                  <label className="ops-check-label">
-                    <input
-                      type="checkbox"
-                      ref={selectAllRef}
-                      checked={allSelected}
-                      onChange={toggleAll}
-                    />
-                    <span>Table Name</span>
-                  </label>
-                  <span className="ops-col-count">Active / Total</span>
-                </div>
-                <div className="ops-list-scroll">
-                  {tables.map(t => (
-                    <div
-                      key={t.table_name}
-                      className={`ops-list-row ${selectedTables.has(t.table_name) ? 'selected' : ''}`}
-                      onClick={() => toggleTable(t.table_name)}
-                    >
-                      <label className="ops-check-label" onClick={e => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedTables.has(t.table_name)}
-                          onChange={() => toggleTable(t.table_name)}
-                        />
-                        <span className="ops-tbl-name">{t.table_name}</span>
-                      </label>
-                      <span className="ops-count-pair">
-                        <span className="badge badge-active">{t.active_mappings}</span>
-                        <span className="ops-total-count">/ {t.total_mappings}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
+          {/* Mode toggle */}
+          <div className="ops-source-group">
+            {[
+              { val: 'generate', icon: '⚡', label: 'Generate from STTM' },
+              { val: 'upload',   icon: '📄', label: 'Upload DDL File' },
+            ].map(({ val, icon, label }) => (
+              <label key={val} className={`ops-source-btn ${createMode === val ? 'active' : ''}`}>
+                <input
+                  type="radio"
+                  name="createMode"
+                  value={val}
+                  checked={createMode === val}
+                  onChange={() => {
+                    setCreateMode(val);
+                    setDdlSql('');
+                    setDdlFile(null);
+                    setExecResults(null);
+                  }}
+                />
+                {icon} {label}
+              </label>
+            ))}
+          </div>
 
-              {/* Action buttons */}
-              <div className="ops-actions">
+          {/* ─── Generate from STTM ─── */}
+          {createMode === 'generate' && (
+            <div className="ops-generate-section">
+              {/* Snowflake check toolbar */}
+              <div className="ops-sf-toolbar">
+                <span className="ops-sf-status">
+                  {sfSet === null
+                    ? 'Showing all STTM tables'
+                    : `${visibleTables.length} new • ${sfTables.length} already in Snowflake`}
+                </span>
                 <button
-                  className="btn btn-outline"
-                  disabled={!selectedTables.size || createLoading}
-                  onClick={handlePreview}
+                  className="btn btn-outline btn-sm"
+                  disabled={sfLoading}
+                  onClick={fetchSnowflakeTables}
                 >
-                  👁 Preview DDL
-                </button>
-                <button
-                  className="btn btn-create-tbl"
-                  disabled={!selectedTables.size || createLoading}
-                  onClick={handleCreate}
-                >
-                  {createLoading
-                    ? '⏳ Creating…'
-                    : `🏗 Create${selectedTables.size ? ` (${selectedTables.size})` : ''}`}
+                  {sfLoading ? '⏳' : '🔄'} {sfSet === null ? 'Check Snowflake' : 'Refresh'}
                 </button>
               </div>
 
-              {/* DDL Preview */}
-              {showPreview && previewSql.length > 0 && (
-                <div className="ops-preview-box">
-                  <div className="ops-preview-hdr">
-                    <span>DDL Preview</span>
-                    <button className="btn btn-icon btn-outline" onClick={() => setShowPreview(false)}>✕</button>
+              {tablesLoading ? (
+                <div className="loading-wrap"><div className="spinner" /> Loading…</div>
+              ) : visibleTables.length === 0 ? (
+                <div className="ops-empty">
+                  {sfSet !== null
+                    ? 'All STTM tables already exist in Snowflake.'
+                    : 'No target tables found. Import an STTM first.'}
+                </div>
+              ) : (
+                <div className="ops-table-list">
+                  <div className="ops-list-header">
+                    <label className="ops-check-label">
+                      <input
+                        type="checkbox"
+                        ref={selectAllRef}
+                        checked={allSelected}
+                        onChange={toggleAll}
+                      />
+                      <span>Table Name</span>
+                    </label>
+                    <span className="ops-col-count">Active / Total</span>
                   </div>
-                  {previewSql.map(r => (
-                    <details key={r.table} className="ops-preview-item" open>
-                      <summary className="ops-preview-summary">{r.table}</summary>
-                      <pre className="exec-sql-code">{r.sql}</pre>
-                    </details>
-                  ))}
-                </div>
-              )}
-
-              {/* Create results */}
-              {createResults.length > 0 && (
-                <div className="ops-results">
-                  {createResults.map(r => (
-                    <div key={r.table} className={`exec-result-card ${r.status}`}>
-                      <div className="exec-result-row">
-                        <span className={`exec-status-dot ${r.status}`}>
-                          {r.status === 'success' ? '✓' : '✗'}
-                        </span>
-                        <span className="exec-result-tbl">{r.table}</span>
-                        <span className={`badge ${r.status === 'success' ? 'badge-active' : 'badge-deprecated'}`}>
-                          {r.status}
+                  <div className="ops-list-scroll">
+                    {visibleTables.map(t => (
+                      <div
+                        key={t.table_name}
+                        className={`ops-list-row ${selectedTbls.has(t.table_name) ? 'selected' : ''}`}
+                        onClick={() => toggleTable(t.table_name)}
+                      >
+                        <label className="ops-check-label" onClick={e => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={selectedTbls.has(t.table_name)}
+                            onChange={() => toggleTable(t.table_name)}
+                          />
+                          <span className="ops-tbl-name">{t.table_name}</span>
+                        </label>
+                        <span className="ops-count-pair">
+                          <span className="badge badge-active">{t.active_mappings}</span>
+                          <span className="ops-total-count">/ {t.total_mappings}</span>
                         </span>
                       </div>
-                      {r.error && <div className="exec-error-msg">{r.error}</div>}
-                      <details className="exec-sql-details">
-                        <summary>View SQL</summary>
-                        <pre className="exec-sql-code">{r.sql}</pre>
-                      </details>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
-            </>
+
+              <button
+                className="btn btn-outline"
+                disabled={!selectedTbls.size || genLoading}
+                onClick={handleGenerate}
+              >
+                {genLoading
+                  ? '⏳ Generating…'
+                  : `⚡ Generate DDL${selectedTbls.size ? ` (${selectedTbls.size})` : ''}`}
+              </button>
+            </div>
+          )}
+
+          {/* ─── Upload DDL file ─── */}
+          {createMode === 'upload' && (
+            <div
+              className={`ops-drop-zone ${ddlFile ? 'has-file' : ''}`}
+              onDragOver={e => e.preventDefault()}
+              onDrop={e => { e.preventDefault(); handleDdlFileChange(e.dataTransfer.files[0]); }}
+              onClick={() => ddlFileRef.current?.click()}
+            >
+              <input
+                ref={ddlFileRef}
+                type="file"
+                style={{ display: 'none' }}
+                accept=".sql,.txt"
+                onChange={e => handleDdlFileChange(e.target.files[0])}
+              />
+              {ddlFile ? (
+                <div className="ops-file-info">
+                  <span className="ops-file-icon">📄</span>
+                  <span className="ops-file-name">{ddlFile.name}</span>
+                  <button
+                    className="btn btn-icon btn-outline"
+                    style={{ marginLeft: 'auto' }}
+                    onClick={e => { e.stopPropagation(); setDdlFile(null); setDdlSql(''); }}
+                  >✕</button>
+                </div>
+              ) : (
+                <div className="ops-drop-hint">
+                  <span style={{ fontSize: '1.8rem' }}>📄</span>
+                  <span>Drag & drop or click to upload DDL</span>
+                  <span className="ops-drop-sub">.sql · .txt</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ─── DDL Editor (shown once SQL is available) ─── */}
+          {(ddlSql || createMode === 'upload') && (
+            <div className="ops-ddl-wrap">
+              <div className="ops-ddl-header">
+                <span className="ops-ddl-title">DDL Editor</span>
+                <span className="ops-ddl-hint">Review and edit before executing</span>
+                {ddlSql && (
+                  <button
+                    className="btn btn-outline btn-sm"
+                    onClick={() => { setDdlSql(''); setExecResults(null); }}
+                  >
+                    ✕ Clear
+                  </button>
+                )}
+              </div>
+              <textarea
+                className="ops-ddl-editor"
+                value={ddlSql}
+                placeholder="-- DDL will appear here after generating or uploading&#10;-- You can also type or paste SQL directly"
+                onChange={e => { setDdlSql(e.target.value); setExecResults(null); }}
+                spellCheck={false}
+              />
+            </div>
+          )}
+
+          {/* ─── Execute button ─── */}
+          {(ddlSql || createMode === 'upload') && (
+            <button
+              className="btn btn-create-tbl"
+              disabled={!ddlSql.trim() || execLoading}
+              onClick={handleExecuteDdl}
+            >
+              {execLoading ? '⏳ Executing DDL…' : '🏗 Execute DDL in Snowflake'}
+            </button>
+          )}
+
+          {/* ─── Execution results ─── */}
+          {execResults && (
+            <div className="ops-results">
+              <div className="ops-results-summary">
+                <span className={`badge ${execResults.status === 'success' ? 'badge-active' : execResults.status === 'partial' ? 'badge-draft' : 'badge-deprecated'}`}>
+                  {execResults.status}
+                </span>
+                <span className="ops-results-info">
+                  {execResults.total} statement{execResults.total !== 1 ? 's' : ''}
+                  {execResults.failed > 0 && ` · ${execResults.failed} failed`}
+                </span>
+              </div>
+              {(execResults.results || []).map((r, i) => (
+                <div key={i} className={`exec-result-card ${r.status}`}>
+                  <div className="exec-result-row">
+                    <span className={`exec-status-dot ${r.status}`}>
+                      {r.status === 'success' ? '✓' : '✗'}
+                    </span>
+                    <code className="ops-stmt-preview">
+                      {r.sql?.trim().split('\n')[0]?.substring(0, 70)}{r.sql?.length > 70 ? '…' : ''}
+                    </code>
+                    <span className={`badge ${r.status === 'success' ? 'badge-active' : 'badge-deprecated'}`}>
+                      {r.status}
+                    </span>
+                  </div>
+                  {r.error && <div className="exec-error-msg">{r.error}</div>}
+                </div>
+              ))}
+            </div>
           )}
         </div>
 
-        {/* ══════════════ Load Stage Data ══════════════ */}
+        {/* ═══════════════════ LOAD STAGE DATA ═══════════════════ */}
         <div className="ops-panel">
           <div className="ops-panel-header">
             <span className="ops-panel-icon">📥</span>
@@ -304,10 +442,7 @@ export default function TableOperationsTab({ onNotify }) {
                 { val: 'local', icon: '📁', label: 'Local File' },
                 { val: 'stage', icon: '☁️', label: 'Stage / URL' },
               ].map(({ val, icon, label }) => (
-                <label
-                  key={val}
-                  className={`ops-source-btn ${sourceType === val ? 'active' : ''}`}
-                >
+                <label key={val} className={`ops-source-btn ${sourceType === val ? 'active' : ''}`}>
                   <input
                     type="radio"
                     name="sourceType"
@@ -326,11 +461,11 @@ export default function TableOperationsTab({ onNotify }) {
             <div
               className={`ops-drop-zone ${loadFile ? 'has-file' : ''}`}
               onDragOver={e => e.preventDefault()}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
+              onDrop={e => { e.preventDefault(); setLoadFile(e.dataTransfer.files[0] || null); }}
+              onClick={() => loadFileRef.current?.click()}
             >
               <input
-                ref={fileInputRef}
+                ref={loadFileRef}
                 type="file"
                 style={{ display: 'none' }}
                 accept=".csv,.json,.parquet,.orc,.avro,.txt"
@@ -344,9 +479,7 @@ export default function TableOperationsTab({ onNotify }) {
                     className="btn btn-icon btn-outline"
                     style={{ marginLeft: 'auto' }}
                     onClick={e => { e.stopPropagation(); setLoadFile(null); }}
-                  >
-                    ✕
-                  </button>
+                  >✕</button>
                 </div>
               ) : (
                 <div className="ops-drop-hint">
@@ -368,7 +501,7 @@ export default function TableOperationsTab({ onNotify }) {
                 value={stagePath}
                 onChange={e => setStagePath(e.target.value)}
               />
-              <span className="ops-hint">Snowflake internal stage, named stage, or external URL</span>
+              <span className="ops-hint">Snowflake internal/named stage or external URL</span>
             </div>
           )}
 
@@ -400,8 +533,8 @@ export default function TableOperationsTab({ onNotify }) {
                   onChange={e => setDelimiter(e.target.value)}
                 />
               </div>
-              <div className="ops-field ops-field-sm">
-                <label className="ops-check-label" style={{ marginTop: 22 }}>
+              <div className="ops-field ops-field-sm" style={{ justifyContent: 'flex-end' }}>
+                <label className="ops-check-label" style={{ paddingBottom: 4 }}>
                   <input
                     type="checkbox"
                     checked={skipHeader}
@@ -424,7 +557,7 @@ export default function TableOperationsTab({ onNotify }) {
               </select>
             </div>
             <div className="ops-field ops-field-sm" style={{ alignSelf: 'flex-end' }}>
-              <label className="ops-check-label" style={{ marginBottom: 6 }}>
+              <label className="ops-check-label" style={{ paddingBottom: 6 }}>
                 <input type="checkbox" checked={purge} onChange={e => setPurge(e.target.checked)} />
                 <span>Purge after load</span>
               </label>
@@ -432,20 +565,18 @@ export default function TableOperationsTab({ onNotify }) {
           </div>
 
           {/* Load button */}
-          <div className="ops-actions" style={{ marginTop: 4 }}>
-            <button
-              className="btn btn-load-data"
-              style={{ width: '100%', justifyContent: 'center' }}
-              disabled={loadLoading || !loadTable}
-              onClick={handleLoad}
-            >
-              {loadLoading ? '⏳ Loading data…' : '📥 Load Data into Snowflake'}
-            </button>
-          </div>
+          <button
+            className="btn btn-load-data"
+            style={{ width: '100%', justifyContent: 'center' }}
+            disabled={loadLoading || !loadTable}
+            onClick={handleLoad}
+          >
+            {loadLoading ? '⏳ Loading data…' : '📥 Load Data into Snowflake'}
+          </button>
 
           {/* Load result */}
           {loadResult && (
-            <div className={`exec-result-card ${loadResult.status}`} style={{ marginTop: 14 }}>
+            <div className={`exec-result-card ${loadResult.status}`}>
               <div className="exec-result-row">
                 <span className={`exec-status-dot ${loadResult.status}`}>
                   {loadResult.status === 'success' ? '✓' : '✗'}
