@@ -236,7 +236,7 @@ def build_insert_select_sql(table_name, mappings):
 
     tc_sql  = ',\n    '.join(target_cols)
     se_sql  = ',\n    '.join(select_exprs)
-    frm_sql = '\nFROM ' + '\nJOIN '.join(source_tables) if source_tables else ''
+    frm_sql = '\nFROM ' + ', '.join(source_tables) if source_tables else ''
 
     return (
         f'INSERT INTO {table_name} (\n    {tc_sql}\n)'
