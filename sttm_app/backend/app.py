@@ -799,19 +799,25 @@ def execute_run_sql():
 @app.route('/api/tables', methods=['GET'])
 def get_tables():
     """Return all distinct target tables with total and active mapping counts."""
-    rows = db.session.query(
+    total_rows = db.session.query(
         STTMMapping.target_table_name,
         db.func.count(STTMMapping.id).label('total'),
-        db.func.sum(
-            db.case((db.func.upper(STTMMapping.status) == 'ACTIVE', 1), else_=0)
-        ).label('active'),
     ).group_by(STTMMapping.target_table_name).order_by(STTMMapping.target_table_name).all()
+
+    active_rows = db.session.query(
+        STTMMapping.target_table_name,
+        db.func.count(STTMMapping.id).label('active'),
+    ).filter(
+        db.func.upper(STTMMapping.status) == 'ACTIVE'
+    ).group_by(STTMMapping.target_table_name).all()
+
+    active_map = {r.target_table_name: r.active for r in active_rows}
 
     return jsonify([{
         'table_name':      r.target_table_name,
         'total_mappings':  r.total,
-        'active_mappings': int(r.active or 0),
-    } for r in rows])
+        'active_mappings': active_map.get(r.target_table_name, 0),
+    } for r in total_rows])
 
 
 def _build_copy_sql(table_name, stage_path, file_format, delimiter, skip_header, on_error, purge):

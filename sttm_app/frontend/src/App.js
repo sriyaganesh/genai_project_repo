@@ -200,7 +200,7 @@ export default function App() {
 
       <main className="app-main">
         {activeTab === 'operations' ? (
-          <TableOperationsTab onNotify={notify} />
+          <TableOperationsTab onNotify={notify} onMappingsChanged={fetchMappings} />
         ) : (
           <>
             <FilterBar
