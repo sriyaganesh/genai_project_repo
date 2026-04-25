@@ -342,11 +342,19 @@ def build_insert_select_sql(table_name, mappings):
     se_sql = ',\n    '.join(select_exprs)
 
     # FROM clause — SYSTEM/SYS already excluded by _register
-    frm_sql = ('\nFROM ' + '\nJOIN '.join(source_tables)) if source_tables else ''
-
-    # WHERE clause from collected join/filter conditions
-    if where_conds:
-        frm_sql += '\nWHERE ' + '\n  AND '.join(where_conds)
+    if source_tables:
+        if len(source_tables) > 1 and where_conds:
+            # Multiple tables with join conditions → LEFT OUTER JOIN ... ON
+            on_clause = '\n  AND '.join(where_conds)
+            frm_sql = '\nFROM ' + source_tables[0]
+            for t in source_tables[1:]:
+                frm_sql += f'\nLEFT OUTER JOIN {t} ON {on_clause}'
+        else:
+            frm_sql = '\nFROM ' + '\nJOIN '.join(source_tables)
+            if where_conds:
+                frm_sql += '\nWHERE ' + '\n  AND '.join(where_conds)
+    else:
+        frm_sql = ''
 
     return (
         f'INSERT INTO {table_name} (\n    {tc_sql}\n)'
