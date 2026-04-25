@@ -163,6 +163,61 @@ def _src(val):
     return '' if v.upper() in _NA_VALUES else v
 
 
+_HASH_FUNC_RE = re.compile(r'^(MD5|SHA2?|HASH)\s*\((.+)\)\s*$', re.IGNORECASE | re.DOTALL)
+_LITERAL_RE   = re.compile(r"^'[^']*'$")
+_SAFE_FUNC_RE = re.compile(r'^(COALESCE|IFNULL|NVL)\s*\(', re.IGNORECASE)
+
+
+def _null_safe_hash(logic):
+    """
+    Wrap every column reference inside a hash function call with
+    COALESCE(col::VARCHAR, '') so that a NULL input column does not
+    null-out the entire HASH_DIFF / HASH_KEY value.
+
+    Handles:
+      MD5(col1 || col2 || col3)
+      MD5(col1 || '~' || col2)          — string literals left untouched
+      SHA2(col1 || col2, 256)
+      HASH(col1, col2, col3)             — Snowflake HASH()
+    Already-safe expressions (COALESCE/IFNULL/NVL) are left as-is.
+    """
+    logic = logic.strip()
+    m = _HASH_FUNC_RE.match(logic)
+    if not m:
+        return logic
+
+    func  = m.group(1).upper()
+    inner = m.group(2).strip()
+
+    def _wrap(token):
+        t = token.strip()
+        if not t:
+            return t
+        if _LITERAL_RE.match(t):   # 'delimiter' — keep as-is
+            return t
+        if _SAFE_FUNC_RE.match(t): # already null-safe
+            return t
+        return f"COALESCE({t}::VARCHAR, '')"
+
+    if func in ('MD5', 'SHA', 'SHA2'):
+        # Split on || preserving the operator, then wrap each non-literal token
+        tokens = re.split(r'(\|\|)', inner)
+        result = []
+        for tok in tokens:
+            if tok.strip() == '||':
+                result.append(' || ')
+            else:
+                result.append(_wrap(tok))
+        return f"{func}({''.join(result)})"
+
+    if func == 'HASH':
+        # Snowflake HASH() — comma-separated arguments
+        args = [a.strip() for a in inner.split(',')]
+        return f"HASH({', '.join(_wrap(a) for a in args)})"
+
+    return logic
+
+
 def build_create_table_sql(table_name, mappings):
     lines = []
     for m in mappings:
@@ -191,7 +246,7 @@ def build_insert_select_sql(table_name, mappings):
 
         mt      = (m.mapping_type or 'Direct').strip()
         MT      = mt.upper()                          # case-insensitive comparisons
-        logic   = (m.mapping_logic or '').strip()
+        logic   = _null_safe_hash((m.mapping_logic or '').strip())
         src_tbl = _src(m.source_table_name)
         src_col = _src(m.source_attribute_name)
 
@@ -420,42 +475,23 @@ def import_mappings():
 
     try:
         # keep_default_na=False / na_values=[] prevents pandas from converting
-        # "NA", "N/A", "none" etc. to NaN — those strings must reach the DB intact
+        # "NA", "N/A", "none" etc. to NaN — those strings must reach the DB intact.
+        # sheet_name=None reads ALL sheets from an Excel file as {name: DataFrame}.
         if filename.endswith('.csv'):
-            df = pd.read_csv(file, keep_default_na=False, na_values=[])
+            all_sheets = {'Sheet1': pd.read_csv(file, keep_default_na=False, na_values=[])}
         elif filename.endswith(('.xlsx', '.xls')):
-            df = pd.read_excel(file, keep_default_na=False, na_values=[])
+            all_sheets = pd.read_excel(file, sheet_name=None, keep_default_na=False, na_values=[])
         else:
             return jsonify({'error': 'Unsupported file type. Use .csv or .xlsx'}), 400
     except Exception as e:
         return jsonify({'error': f'Failed to parse file: {str(e)}'}), 400
 
-    # Normalize headers in-place, preserving the original column order
-    df.columns = [_norm_col(c) for c in df.columns]
-
-    # If no recognizable STTM header is found, fall back to positional mapping
-    # (maps columns left-to-right against IMPORT_FIELD_ORDER, skips any leading ID col)
-    if not {'target_table_name', 'target_attribute_name'}.intersection(df.columns):
-        positional_map = {}
-        field_idx = 0
-        for col in df.columns:
-            if field_idx >= len(IMPORT_FIELD_ORDER):
-                break
-            # skip a leading numeric-looking id column
-            if col in ('id', 'no', 'sl_no', 'sr_no', '#'):
-                continue
-            positional_map[col] = IMPORT_FIELD_ORDER[field_idx]
-            field_idx += 1
-        df = df.rename(columns=positional_map)
-
+    # ── helpers ───────────────────────────────────────────────────
     def _val(row, key, default=''):
         v = str(row.get(key, default))
         return '' if v in ('nan', 'None', 'NaT') else v.strip()
 
-    # Canonical lookup tables — handles any capitalisation from the source file
-    _STATUS_MAP = {
-        'ACTIVE': 'Active', 'DRAFT': 'Draft', 'DEPRECATED': 'Deprecated',
-    }
+    _STATUS_MAP = {'ACTIVE': 'Active', 'DRAFT': 'Draft', 'DEPRECATED': 'Deprecated'}
     _MT_MAP = {
         'DIRECT': 'Direct', 'DERIVED': 'Derived', 'LOOKUP': 'Lookup',
         'CONSTANT': 'Constant', 'EXPRESSION': 'Expression',
@@ -468,31 +504,66 @@ def import_mappings():
     def _norm_mt(raw):
         return _MT_MAP.get(raw.upper(), raw) if raw else 'Direct'
 
-    count = 0
-    for _, row in df.iterrows():
-        target_table = _val(row, 'target_table_name')
-        target_attr  = _val(row, 'target_attribute_name')
-        if not target_table or not target_attr:
+    def _prepare_sheet(df):
+        """Normalise column headers and apply positional fallback if needed."""
+        df.columns = [_norm_col(c) for c in df.columns]
+        if not {'target_table_name', 'target_attribute_name'}.intersection(df.columns):
+            positional_map = {}
+            field_idx = 0
+            for col in df.columns:
+                if field_idx >= len(IMPORT_FIELD_ORDER):
+                    break
+                if col in ('id', 'no', 'sl_no', 'sr_no', '#'):
+                    continue
+                positional_map[col] = IMPORT_FIELD_ORDER[field_idx]
+                field_idx += 1
+            df = df.rename(columns=positional_map)
+        return df
+
+    # ── process every sheet ───────────────────────────────────────
+    count           = 0
+    sheets_imported = 0
+
+    for sheet_name, df in all_sheets.items():
+        if df is None or df.empty:
             continue
 
-        mapping = STTMMapping(
-            target_table_name     = target_table,
-            target_attribute_name = target_attr,
-            target_data_type      = _val(row, 'target_data_type'),
-            source_table_name     = _val(row, 'source_table_name'),
-            source_attribute_name = _val(row, 'source_attribute_name'),
-            source_data_type      = _val(row, 'source_data_type'),
-            mapping_type          = _norm_mt(_val(row, 'mapping_type')),
-            mapping_logic         = _val(row, 'mapping_logic'),
-            transformation        = _val(row, 'transformation'),
-            notes                 = _val(row, 'notes'),
-            status                = _norm_status(_val(row, 'status')),
-        )
-        db.session.add(mapping)
-        count += 1
+        df = _prepare_sheet(df)
+
+        sheet_count = 0
+        for _, row in df.iterrows():
+            target_table = _val(row, 'target_table_name')
+            target_attr  = _val(row, 'target_attribute_name')
+            if not target_table or not target_attr:
+                continue
+
+            mapping = STTMMapping(
+                target_table_name     = target_table,
+                target_attribute_name = target_attr,
+                target_data_type      = _val(row, 'target_data_type'),
+                source_table_name     = _val(row, 'source_table_name'),
+                source_attribute_name = _val(row, 'source_attribute_name'),
+                source_data_type      = _val(row, 'source_data_type'),
+                mapping_type          = _norm_mt(_val(row, 'mapping_type')),
+                mapping_logic         = _val(row, 'mapping_logic'),
+                transformation        = _val(row, 'transformation'),
+                notes                 = _val(row, 'notes'),
+                status                = _norm_status(_val(row, 'status')),
+            )
+            db.session.add(mapping)
+            sheet_count += 1
+
+        if sheet_count:
+            count += sheet_count
+            sheets_imported += 1
 
     db.session.commit()
-    return jsonify({'message': f'Successfully imported {count} mappings'})
+
+    if sheets_imported > 1:
+        msg = f'Successfully imported {count} mappings from {sheets_imported} sheets'
+    else:
+        msg = f'Successfully imported {count} mappings'
+    return jsonify({'message': msg, 'count': count, 'sheets': sheets_imported})
 
 
 @app.route('/api/stats', methods=['GET'])
