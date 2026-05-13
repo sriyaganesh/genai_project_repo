@@ -60,8 +60,8 @@ Reads a contact list from an Excel file and sends a personalised welcome message
 
 | Name | Phone |
 |------|-------|
-| Srividhya | 9790948102 |
-| Ganesan | 9486768122 |
+| Srividhya | 9xxxxxxxxx |
+| Ganesan | 9xxxxxxxxxx |
 
 **Configuration (top of file):**
 
