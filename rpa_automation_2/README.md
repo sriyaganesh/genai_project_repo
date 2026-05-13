@@ -1,6 +1,6 @@
 # RPA Automation — Python Scripts
 
-A collection of Python-based Robotic Process Automation (RPA) scripts using **PyAutoGUI** and **Playwright** to automate desktop and web tasks.
+A collection of Python-based Robotic Process Automation (RPA) scripts using **PyAutoGUI**, **Playwright**, **Flask**, and **Streamlit** to automate desktop, web, and data tasks.
 
 ---
 
@@ -10,7 +10,10 @@ A collection of Python-based Robotic Process Automation (RPA) scripts using **Py
 |------|-------------|
 | `pyautogui_demo.py` | Interactive demo of PyAutoGUI operations |
 | `whatsapp_welcome.py` | Sends WhatsApp welcome messages from an Excel contact list |
-| `nse_stock_scraper.py` | Scrapes NSE Nifty 50 closing prices and emails the report |
+| `nse_stock_scraper.py` | Scrapes NSE Nifty 50 closing prices and emails the CSV report |
+| `flask_backend.py` | Flask REST API — fetches single stock data via Playwright (Edge) |
+| `streamlit_app.py` | Streamlit UI — live stock insights, candlestick chart, SMA overlays |
+| `start_stock_app.bat` | One-click launcher for Flask + Streamlit together |
 | `create_sample_contacts.py` | Utility to generate a sample `contacts.xlsx` for testing |
 | `excel_contacts.xlsx` | Contact list (Name, Phone) used by the WhatsApp automation |
 
@@ -20,7 +23,7 @@ A collection of Python-based Robotic Process Automation (RPA) scripts using **Py
 
 ### 1. `pyautogui_demo.py` — PyAutoGUI Operations Demo
 
-An interactive menu-driven script that demonstrates the core PyAutoGUI capabilities.
+An interactive menu-driven script demonstrating core PyAutoGUI capabilities.
 
 **Features covered:**
 
@@ -61,7 +64,7 @@ Reads a contact list from an Excel file and sends a personalised welcome message
 | Name | Phone |
 |------|-------|
 | Srividhya | 9xxxxxxxxx |
-| Ganesan | 9xxxxxxxxxx |
+| Ganesan | 9xxxxxxxxx |
 
 **Configuration (top of file):**
 
@@ -81,15 +84,15 @@ python whatsapp_welcome.py
 
 ---
 
-### 3. `nse_stock_scraper.py` — NSE Nifty 50 Market Data Scraper
+### 3. `nse_stock_scraper.py` — NSE Nifty 50 Bulk Scraper
 
-Scrapes live Nifty 50 stock closing prices from the NSE website using **Playwright** (Microsoft Edge), saves them to a CSV file sorted alphabetically, and emails the report via Gmail.
+Scrapes live Nifty 50 closing prices from NSE using **Playwright** (Edge), saves to a dated CSV sorted A-Z, and emails the report via Gmail.
 
 **How it works:**
-1. Launches Microsoft Edge via Playwright and opens the NSE homepage to acquire session cookies
-2. Calls the NSE internal API (`/api/equity-stockIndices?index=NIFTY%2050`) from within the browser context
-3. Parses the response — extracts symbol, closing price, OHLC, change, volume
-4. Sorts stocks A–Z by name and saves to `nse_nifty50_<date>.csv`
+1. Launches Edge via Playwright and opens the NSE homepage to acquire session cookies
+2. Calls the NSE API (`/api/equity-stockIndices?index=NIFTY%2050`) from within the browser context
+3. Extracts symbol, closing price, OHLC, change, volume for all 50 stocks
+4. Sorts A-Z by name and saves to `nse_nifty50_<date>.csv`
 5. Sends the CSV as an email attachment via Gmail SMTP
 
 **Output CSV columns:**
@@ -126,20 +129,81 @@ python nse_stock_scraper.py
 
 ---
 
+### 4. `flask_backend.py` + `streamlit_app.py` — NSE Single Stock Insights App
+
+A full-stack web app to get deep insights on any single NSE stock.
+
+**Architecture:**
+```
+Streamlit UI (port 8501)
+      |  HTTP
+      v
+Flask API (port 5000)
+      |  Playwright (Edge headless)
+      v
+NSE Website --> session cookies --> NSE API --> JSON
+```
+
+#### `flask_backend.py` — REST API
+
+| Endpoint | Description |
+|----------|-------------|
+| `GET /api/stock/<symbol>` | Live quote — price, OHLC, 52-week high/low, volume, face value |
+| `GET /api/stock/<symbol>/history?days=30` | Historical OHLCV for the last N days |
+| `GET /health` | Health check |
+
+Uses Playwright (Edge in headless mode) to acquire NSE session cookies, then calls NSE internal APIs from within the browser context — no API key required.
+
+#### `streamlit_app.py` — Interactive UI
+
+**Sidebar controls:**
+- **Symbol selector** — choose from all 50 Nifty 50 stocks via dropdown, or select `-- Enter custom symbol --` to type any NSE symbol (e.g. ZOMATO, IRFC)
+- **History period** — 7 / 14 / 30 / 60 / 90 / 180 days
+- **Chart type** — Candlestick or Line
+- **SMA overlays** — toggle SMA 20 and SMA 50 independently
+
+**Dashboard sections:**
+- Live price with change and % change (colour-coded green/red)
+- Today's OHLC metrics
+- 52-week high/low with % distance from current price
+- Volume and face value
+- Interactive candlestick / line chart with SMA overlays (Plotly)
+- Volume bar chart
+- Price summary statistics table
+- Raw historical data table (expandable)
+
+**Run (two terminals):**
+```bash
+# Terminal 1 — Flask backend
+python flask_backend.py
+
+# Terminal 2 — Streamlit frontend
+streamlit run streamlit_app.py
+```
+
+**Or use the one-click launcher:**
+```bash
+start_stock_app.bat
+```
+
+Then open **http://localhost:8501** in your browser.
+
+---
+
 ## Setup
 
 ### Prerequisites
 
 - Python 3.9+
-- Microsoft Edge (installed — used by Playwright for web scraping)
+- Microsoft Edge (used by Playwright — no separate download needed)
 - WhatsApp Web logged in (for WhatsApp automation)
-- Gmail account with App Password (for email sending)
+- Gmail App Password (for email sending in `nse_stock_scraper.py`)
 
-### Install dependencies
+### Install all dependencies
 
 ```bash
-pip install pyautogui pillow playwright pandas openpyxl opencv-python
-playwright install msedge
+pip install pyautogui pillow playwright pandas openpyxl opencv-python \
+            flask flask-cors streamlit plotly requests
 ```
 
 ### Virtual environment (recommended)
@@ -161,12 +225,18 @@ playwright
 pandas
 openpyxl
 opencv-python
+flask
+flask-cors
+streamlit
+plotly
+requests
 ```
 
 ---
 
 ## Notes
 
-- PyAutoGUI's **failsafe** is enabled in all scripts — move the mouse to the **top-left corner** to abort immediately.
-- The NSE scraper uses the browser's cookie context to bypass NSE's API authentication — no API key needed.
-- WhatsApp automation uses the deep-link format `https://web.whatsapp.com/send?phone=...&text=...` to pre-fill messages.
+- PyAutoGUI **failsafe** is enabled in all scripts — move mouse to the **top-left corner** to abort.
+- NSE scraping uses the browser's cookie context — no API key or login needed.
+- WhatsApp automation uses the deep-link format `https://web.whatsapp.com/send?phone=...&text=...` to pre-fill messages and navigates all contacts in a single browser tab.
+- The Stock Insights app runs Flask and Streamlit as separate processes — both must be running simultaneously.
