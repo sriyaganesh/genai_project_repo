@@ -1,9 +1,10 @@
 # RAG Types — Learning Repository
 
-A hands-on exploration of Retrieval-Augmented Generation (RAG) patterns. This repo contains two artefacts:
+A hands-on exploration of Retrieval-Augmented Generation (RAG) patterns. This repo contains three artefacts:
 
 1. **`rag_types_demo.py`** — A standalone Python script that implements and compares six RAG strategies against a shared in-memory corpus.
 2. **`medical_rag_assistant.py`** — An interactive Streamlit application that applies all seven RAG strategies (including a multi-stage pipeline) to a medical Q&A use case, with support for uploading your own documents.
+3. **`rag_explorer.py`** — An interactive Streamlit application that runs four retrieval strategies (Self-RAG, Corrective RAG, Fusion RAG, BM25 + ReRank) side-by-side on the *same* query and corpus, exposing each strategy's internal pipeline trace for direct comparison. Domain-agnostic — works over the built-in RAG/IR demo corpus or any uploaded document.
 
 ---
 
@@ -13,6 +14,7 @@ A hands-on exploration of Retrieval-Augmented Generation (RAG) patterns. This re
 RAG/
 ├── rag_types_demo.py          # Standalone RAG implementations (console output)
 ├── medical_rag_assistant.py   # Streamlit medical Q&A app with document upload
+├── rag_explorer.py            # Streamlit app comparing 4 strategies side-by-side
 ├── requirements.txt           # Python dependencies
 └── README.md                  # This file
 ```
@@ -60,6 +62,12 @@ run_demo(
 streamlit run medical_rag_assistant.py
 ```
 
+### 3c. Run the RAG Explorer
+
+```bash
+streamlit run rag_explorer.py
+```
+
 ---
 
 ## Dependencies
@@ -74,8 +82,9 @@ streamlit run medical_rag_assistant.py
 | `streamlit` | Interactive web UI |
 | `PyPDF2` | Extract text from PDF files |
 | `python-docx` | Extract text from Word (.docx) files |
+| `rank-bm25` | Lexical BM25 (Okapi) scoring for `rag_explorer.py`'s BM25 + ReRank strategy |
 
-> `sentence-transformers`, `faiss-cpu`, `PyPDF2`, and `python-docx` are optional. The app falls back gracefully if any are not installed.
+> `sentence-transformers`, `faiss-cpu`, `rank-bm25`, `PyPDF2`, and `python-docx` are optional. Both Streamlit apps fall back gracefully if any are not installed — `rag_explorer.py` uses a self-contained BM25 implementation and a dense-similarity proxy for the cross-encoder re-ranker when `rank-bm25` / `sentence-transformers` are missing, and reports which mode is active in its sidebar.
 
 ---
 
@@ -129,6 +138,70 @@ Each answer displays a source badge:
 - `📄 Answered from Document` — answer came from the uploaded file
 - `📄→🧠 Document had no info` — document lacked context, LLM used general knowledge
 - `🧠 Built-in Knowledge` — no document uploaded, using medical corpus + LLM
+
+---
+
+## RAG Explorer — Streamlit App
+
+### Overview
+
+A side-by-side comparison tool: instead of picking one strategy for production use (as the Medical Assistant does), this app runs the **same query against the same corpus** through four different retrieval strategies and shows exactly how each one differs internally. It's domain-agnostic — the built-in corpus covers RAG/IR concepts, but uploading any document (PDF, Word, text, markdown, code, …) replaces it.
+
+Three tabs:
+
+| Tab | Purpose |
+|---|---|
+| 🧪 **Playground** | Run one strategy at a time and inspect its full internal trace (reflection tokens, quality scores, sub-queries, re-rank scores, …) plus latency / LLM-call / chunk-count metrics. |
+| ⚖️ **Compare** | Run several strategies on one query simultaneously; see a live metrics table and answers rendered side-by-side in columns. |
+| 📚 **Explanation** | Static reference docs for each strategy — how it works, strengths, trade-offs, and when to pick it. |
+
+### Strategies
+
+Unlike the Medical Assistant's seven strategies, RAG Explorer focuses on four **retrieval-strategy** variants — all are "post-retrieval" patterns that differ in *how* they retrieve and *how much* they verify before answering:
+
+| Strategy | Retrieval | Extra LLM Calls | Relative Cost | Best For |
+|---|---|---|---|---|
+| 🤔 **Self-RAG** | Dense (conditional) | 3–4 reflection calls | High | Mixed queries — some need retrieval, some don't; reducing hallucination |
+| 🔧 **Corrective RAG** | Dense + fallback | 1 grade (+1 if correcting) | Medium | Sparse/noisy knowledge bases where retrieval sometimes fails |
+| 🔀 **Fusion RAG** | Dense × N sub-queries | 1 sub-query generation | Medium | Ambiguous/broad questions where one phrasing misses documents |
+| 🎯 **BM25 + ReRank** | Lexical + re-rank | 0 (uses re-ranker model) | Low (LLM) / Medium (rerank) | Keyword-heavy domains — code, IDs, legal text, product names |
+
+Self-RAG, Corrective RAG, and Fusion RAG follow the same mechanics described under [RAG Types](#rag-types) above (§3–5). **BM25 + ReRank** is new to this app:
+
+#### BM25 + ReRank
+
+**What it is:** Cheap, high-recall *lexical* retrieval (BM25/Okapi) followed by an expensive, high-precision *cross-encoder* re-ranker applied only to the shortlist — no LLM calls are needed for retrieval itself.
+
+**Pipeline:**
+```
+Query → BM25 (top-8 lexical candidates) → Cross-Encoder Re-rank → Top-3 → LLM → Answer
+```
+
+**Execution Steps:**
+1. Tokenize the query and score every corpus chunk with BM25 (term-frequency / inverse-document-frequency); take the top 8 candidates.
+2. A cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) jointly encodes `(query, passage)` pairs for a precise relevance score — falls back to dense cosine similarity if `sentence-transformers` isn't installed.
+3. Keep the top 3 re-ranked passages as context.
+4. Generate the final answer from that context.
+
+**Strengths:** Nails exact keyword/rare-term/ID matches that embeddings blur; cross-encoder re-rank sharply improves precision; cheapest strategy to run (no retrieval-time LLM calls).
+**Weaknesses:** BM25 alone misses synonyms and paraphrases (no semantic understanding); the cross-encoder adds its own inference latency.
+
+**Best for:** Keyword-heavy domains (code, legal, product SKUs, medical codes), or as a strong, LLM-cheap retrieval baseline. Pair with dense search for *hybrid* retrieval to also catch synonyms.
+
+### Document Upload & Chunking
+
+Uploading one or more files in the sidebar (any file type — PDF and `.docx` get dedicated extractors via `PyPDF2` / `python-docx`, everything else is decoded as best-effort text) replaces the built-in demo corpus. Extracted text is split into overlapping 200-word chunks (40-word overlap) via `chunk_text()`, then indexed for both dense (embedding) and lexical (BM25) search. Multiple uploaded files are merged into a single corpus.
+
+### Environment Status
+
+The sidebar reports which optional components are active versus running on a fallback:
+
+- **OpenAI key** — required to run any strategy (the Explanation tab works without one).
+- **Embeddings** — real `sentence-transformers` model vs. a deterministic pseudo-embedding fallback.
+- **Re-ranker** — real cross-encoder vs. dense-similarity proxy.
+- **BM25** — real `rank_bm25` library vs. a self-contained Okapi BM25 implementation.
+
+This lets the app run end-to-end even with a minimal `pip install`, while making it clear which results are using approximations.
 
 ---
 
