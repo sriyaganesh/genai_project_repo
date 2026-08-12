@@ -1,10 +1,11 @@
 # RAG Types — Learning Repository
 
-A hands-on exploration of Retrieval-Augmented Generation (RAG) patterns. This repo contains three artefacts:
+A hands-on exploration of Retrieval-Augmented Generation (RAG) patterns. This repo contains four artefacts:
 
 1. **`rag_types_demo.py`** — A standalone Python script that implements and compares six RAG strategies against a shared in-memory corpus.
 2. **`medical_rag_assistant.py`** — An interactive Streamlit application that applies all seven RAG strategies (including a multi-stage pipeline) to a medical Q&A use case, with support for uploading your own documents.
 3. **`rag_explorer.py`** — An interactive Streamlit application that runs four retrieval strategies (Self-RAG, Corrective RAG, Fusion RAG, BM25 + ReRank) side-by-side on the *same* query and corpus, exposing each strategy's internal pipeline trace for direct comparison. Domain-agnostic — works over the built-in RAG/IR demo corpus or any uploaded document.
+4. **`veg_diet_planner.py`** — An interactive Streamlit chatbot that plans a pure-vegetarian, weight-loss diet around the user's wake-up time, using a self-contained BM25 retriever over a curated recipe corpus to ground its suggestions.
 
 ---
 
@@ -15,6 +16,7 @@ RAG/
 ├── rag_types_demo.py          # Standalone RAG implementations (console output)
 ├── medical_rag_assistant.py   # Streamlit medical Q&A app with document upload
 ├── rag_explorer.py            # Streamlit app comparing 4 strategies side-by-side
+├── veg_diet_planner.py        # Streamlit pure-veg diet planner chatbot (BM25 retrieval)
 ├── requirements.txt           # Python dependencies
 └── README.md                  # This file
 ```
@@ -67,6 +69,14 @@ streamlit run medical_rag_assistant.py
 ```bash
 streamlit run rag_explorer.py
 ```
+
+### 3d. Run the Veg Diet Planner
+
+```bash
+streamlit run veg_diet_planner.py
+```
+
+> Works without an `OPENAI_API_KEY` too — falls back to templated (non-LLM) responses built directly from the retrieved recipes.
 
 ---
 
@@ -202,6 +212,43 @@ The sidebar reports which optional components are active versus running on a fal
 - **BM25** — real `rank_bm25` library vs. a self-contained Okapi BM25 implementation.
 
 This lets the app run end-to-end even with a minimal `pip install`, while making it clear which results are using approximations.
+
+---
+
+## Veg Diet Planner — Streamlit App
+
+### Overview
+
+A pure-vegetarian diet-planning chatbot tuned for **late risers who want to lose weight**. Unlike the other two apps, it isn't a strategy comparison tool — it's a self-contained, retrieval-grounded assistant built around one focused use case, and it runs fully offline (no OpenAI key required) by falling back to templated, retrieval-only responses.
+
+### Features
+
+- **Wake-time-aware meal schedule** — `get_meal_slots()` builds a compressed eating window (intermittent-fasting style) from the user's wake-up time: a late riser gets a Brunch + Light Dinner schedule instead of a 5-meal early-riser plan.
+- **Pure-veg recipe retrieval** — `BM25Lite`, a from-scratch Okapi BM25 implementation (no external dependency), indexes a curated ~40-recipe corpus (breakfast/lunch/snack/dinner/drink, tagged by cuisine, macros, and dietary tags) and ranks matches for free-text queries.
+- **"Cook from what I have at home"** — `pantry_overlap()` scores recipes by the fraction of ingredients already in the user's declared pantry and lists what's missing.
+- **Weekly plan + grocery list** — `build_weekly_plan()` generates a 7-day plan avoiding repeats where possible; `build_grocery_list()` consolidates and categorizes the week's ingredients (excluding what's already on hand) into a downloadable `.txt`.
+- **Feedback-based personalization** — 👍/👎 on any recipe card persists to `veg_diet_feedback.json`; liked tags are boosted and disliked recipes/ingredients are excluded in future suggestions (`record_feedback`, `liked_tags_from_feedback`, `excluded`).
+- **Calorie targets with a safety cap** — `compute_targets()` derives BMR (Mifflin-St Jeor) and TDEE from age/sex/height/weight/activity level, then caps the daily deficit at ~1000 kcal (≈0.9 kg/week) regardless of how aggressive a weight-loss goal the user requests, explaining the math and warning when a request was capped.
+- **Chat interface** — a `st.chat_input`-driven UI with lightweight keyword-based intent detection (`detect_intent`) routes each message to a daily-plan, pantry, recipe-search, weekly-summary, or feedback handler.
+
+### App Layout
+
+Three sections via a segmented control (not `st.tabs`, so `st.chat_input` can stay pinned to the bottom of the page):
+
+| Section | Purpose |
+|---|---|
+| 💬 **Chat** | Conversational interface — ask for today's plan, a recipe, or "what can I make with X". |
+| 🍳 **Recipe Finder** | Search/filter the recipe corpus by keyword, meal type, and max prep time; optionally prioritize pantry matches. |
+| 📅 **Weekly Plan & Grocery List** | Generate a 7-day plan and a consolidated, categorized grocery list with a `.txt` download. |
+
+The sidebar collects wake-up time, age/gender/height/weight, activity level, target weekly weight loss, pantry items, dislikes, and allergies — these feed both the calorie-target math and every retrieval/filtering step.
+
+### With vs. Without an OpenAI Key
+
+| Mode | Behaviour |
+|---|---|
+| **Key present** | Free-text recipe questions are answered by the LLM, constrained to only the BM25-retrieved recipes (never suggesting egg, meat, or fish). |
+| **Key absent** | Falls back to templated responses built directly from the retrieved recipe data — the app remains fully functional, just less conversational. |
 
 ---
 
