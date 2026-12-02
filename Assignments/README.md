@@ -7,8 +7,8 @@ Python assignments for the GenAI training, organised by day.
 | 2 | `assignment2_grade_manager.py` | Command-line Student Grade Manager |
 | 3 | `assignment3_cricbuzz_score.py` | Reads the latest live cricket score from Cricbuzz with Playwright |
 | 3 | `daily_report-bot/daily_report_bot.py` | PyAutoGUI bot that builds a daily weather report in Excel |
-| 4 | `assignment4_fast_api.py`, `assignment4_fastapi_main.py` | A basic FastAPI app |
-| 4 | `assignment4_grade_app.py` | The Grade Manager as a Streamlit web app |
+| 4 | `assignment4_fast_api.py` | A basic FastAPI app |
+| 4 | `assignment4_grade_app.py` | **Main Week 1 app:** the Grade Manager as a Streamlit web app ([screenshot](#day-4--student-grade-manager-streamlit)) |
 | – | `app.py` | Command-line chatbot using a local Ollama model |
 
 ## Setup
@@ -18,11 +18,11 @@ Requires Python 3.9+.
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # Windows
-pip install playwright fastapi uvicorn streamlit ollama
+pip install -r requirements.txt
 playwright install chromium
 ```
 
-The daily report bot has its own dependencies (see below).
+`requirements.txt` covers every script in this folder. The daily report bot also needs Windows, Microsoft Edge and Microsoft Excel.
 
 ---
 
@@ -74,7 +74,6 @@ Located in `daily_report-bot/`. The bot works the way a person would, using the 
 
 ```bash
 cd daily_report-bot
-pip install pyautogui pyperclip pygetwindow pillow
 python daily_report_bot.py                          # default city: London
 python daily_report_bot.py --city Chennai --keep-open
 ```
@@ -87,8 +86,6 @@ python daily_report_bot.py --city Chennai --keep-open
 > Do not touch the mouse or keyboard while the bot runs. To stop it, move the mouse into any corner of the screen. If a step fails, a screenshot of the screen is saved as `screenshots/error_<timestamp>.png`.
 
 ## Day 4 – FastAPI app
-
-`assignment4_fast_api.py` and `assignment4_fastapi_main.py` contain the same app.
 
 ```bash
 uvicorn assignment4_fast_api:app --reload
@@ -104,15 +101,24 @@ Then open <http://127.0.0.1:8000>, or the interactive docs at <http://127.0.0.1:
 
 ## Day 4 – Student Grade Manager (Streamlit)
 
-The Day 2 Grade Manager as a web page, using the same grade scale.
+The main app for Week 1: the Day 2 command-line Grade Manager rebuilt as a web page, using the same grade scale.
+
+![Student Grade Manager Streamlit app with five students, their grades, and the average, highest and lowest marks](screenshots/grade_app.png)
 
 ```bash
 streamlit run assignment4_grade_app.py
 ```
 
-- Enter a name and a mark (0–100) and click **Add**.
-- Students are shown in a table, with the average, highest and lowest marks beside it.
-- **Clear All Students** removes all records.
+Streamlit opens the app in your browser at <http://localhost:8501>.
+
+**Layout**
+
+- **Input row** – a Name box, a Mark box (0–100, with − / + buttons) and an **Add** button on one line. The form clears after each student is added, so several students can be entered quickly.
+- **Messages** – a green message confirms each student added; a red one appears if the name is empty. The Mark box does not accept values outside 0–100.
+- **Results** – once a student is added, a table of Name, Mark and Grade appears on the left, with the **Average**, **Highest** and **Lowest** marks on the right. These update with every new student.
+- **Clear All Students** – removes all records and returns to the empty state ("No student records available!").
+
+Records are kept for the browser session only; refreshing the page starts with an empty list.
 
 ## Ollama chatbot (`app.py`)
 

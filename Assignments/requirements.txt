@@ -1,0 +1,22 @@
+# Dependencies for the Assignments folder
+# Install:  pip install -r requirements.txt
+#           playwright install chromium
+
+# Day 3 - Cricbuzz live score
+playwright>=1.40
+
+# Day 3 - Daily report bot (Windows only; needs Microsoft Edge and Excel)
+pyautogui>=0.9.54
+pyperclip>=1.8
+pygetwindow>=0.0.9
+pillow>=10.0
+
+# Day 4 - FastAPI app
+fastapi>=0.110
+uvicorn>=0.29
+
+# Day 4 - Grade Manager web app
+streamlit>=1.50
+
+# Ollama chatbot (app.py)
+ollama>=0.4

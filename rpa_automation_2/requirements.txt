@@ -1,0 +1,11 @@
+pyautogui
+pillow
+playwright
+pandas
+openpyxl
+opencv-python
+flask
+flask-cors
+streamlit
+plotly
+requests

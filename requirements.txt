@@ -1,0 +1,11 @@
+# Installs the dependencies of every project in this repo.
+# To set up only one project, use the requirements.txt inside its folder instead.
+#
+#   pip install -r requirements.txt
+#   playwright install chromium
+
+-r Assignments/requirements.txt
+-r rpa_automation_2/requirements.txt
+-r Langchain_3/requirements.txt
+-r RAG/requirements.txt
+-r sttm_app/backend/requirements.txt

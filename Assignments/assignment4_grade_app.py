@@ -1,6 +1,6 @@
 # Student Grade Manager - Streamlit version
-# File name: grade_app.py
-# Run with: streamlit run grade_app.py
+# File name: assignment4_grade_app.py
+# Run with:  streamlit run assignment4_grade_app.py
 
 import streamlit as st
 

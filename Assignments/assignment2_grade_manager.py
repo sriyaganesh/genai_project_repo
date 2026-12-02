@@ -1,6 +1,7 @@
 
 # Student Grade Manager
-# File name: grade_manager.py
+# File name: assignment2_grade_manager.py
+# Run with:  python assignment2_grade_manager.py
 
 # Store student details
 students = []
