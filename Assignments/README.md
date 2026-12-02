@@ -9,6 +9,7 @@ Python assignments for the GenAI training, organised by day.
 | 3 | `daily_report-bot/daily_report_bot.py` | PyAutoGUI bot that builds a daily weather report in Excel |
 | 4 | `assignment4_fast_api.py`, `assignment4_fastapi_main.py` | A basic FastAPI app |
 | 4 | `assignment4_grade_app.py` | The Grade Manager as a Streamlit web app |
+| – | `app.py` | Command-line chatbot using a local Ollama model |
 
 ## Setup
 
@@ -17,7 +18,7 @@ Requires Python 3.9+.
 ```bash
 python -m venv .venv
 .venv\Scripts\activate          # Windows
-pip install playwright fastapi uvicorn streamlit
+pip install playwright fastapi uvicorn streamlit ollama
 playwright install chromium
 ```
 
@@ -112,3 +113,21 @@ streamlit run assignment4_grade_app.py
 - Enter a name and a mark (0–100) and click **Add**.
 - Students are shown in a table, with the average, highest and lowest marks beside it.
 - **Clear All Students** removes all records.
+
+## Ollama chatbot (`app.py`)
+
+A simple command-line chatbot that talks to a model running locally in [Ollama](https://ollama.com). Replies are streamed as they are generated, and the conversation history is kept so the bot remembers earlier messages.
+
+**Requirements:** Ollama installed and running (`ollama serve`), with the model pulled, e.g. `ollama pull qwen2.5`.
+
+```bash
+python app.py                     # default model: qwen2.5:latest
+python app.py --model qwen3:4b    # any model you have pulled
+```
+
+| Command | Meaning |
+|---------|---------|
+| `/reset` | Clear the conversation history (the system prompt is kept) |
+| `/exit`, `exit`, `quit`, Ctrl+C | Quit |
+
+If the Ollama server is not running or the model is missing, the error is printed and the chat continues; the failed message is not added to the history.
