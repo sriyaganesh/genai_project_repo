@@ -1,0 +1,114 @@
+# Assignments
+
+Python assignments for the GenAI training, organised by day.
+
+| Day | File | What it does |
+|-----|------|--------------|
+| 2 | `assignment2_grade_manager.py` | Command-line Student Grade Manager |
+| 3 | `assignment3_cricbuzz_score.py` | Reads the latest live cricket score from Cricbuzz with Playwright |
+| 3 | `daily_report-bot/daily_report_bot.py` | PyAutoGUI bot that builds a daily weather report in Excel |
+| 4 | `assignment4_fast_api.py`, `assignment4_fastapi_main.py` | A basic FastAPI app |
+| 4 | `assignment4_grade_app.py` | The Grade Manager as a Streamlit web app |
+
+## Setup
+
+Requires Python 3.9+.
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+pip install playwright fastapi uvicorn streamlit
+playwright install chromium
+```
+
+The daily report bot has its own dependencies (see below).
+
+---
+
+## Day 2 – Student Grade Manager (CLI)
+
+A menu-driven program to add students and see their results.
+
+```bash
+python assignment2_grade_manager.py
+```
+
+- **1. Add Student** – enter a name and a mark (0–100). Empty names and invalid or out-of-range marks are rejected.
+- **2. Show Results** – prints a table of name, mark and grade, plus the average, highest and lowest marks.
+- **3. Quit**
+
+Grade scale:
+
+| Mark | Grade |
+|------|-------|
+| 90–100 | A |
+| 80–89 | B |
+| 70–79 | C |
+| 60–69 | D |
+| below 60 | E |
+
+## Day 3 – Cricbuzz live score (Playwright)
+
+Opens [cricbuzz.com](https://www.cricbuzz.com) in Chromium, waits for the score strip to load (it is filled in by JavaScript), and prints the score of the match that is live now, or the most recent match if none is live. A screenshot is saved to `score.png`.
+
+```bash
+python assignment3_cricbuzz_score.py              # visible browser
+python assignment3_cricbuzz_score.py --headless   # no browser window
+```
+
+It waits up to 30 seconds for a score to appear and exits with an error if none does, or if the site blocks the browser.
+
+## Day 3 – Daily report bot (PyAutoGUI)
+
+Located in `daily_report-bot/`. The bot works the way a person would, using the mouse and keyboard:
+
+1. Opens Microsoft Edge from the Run dialog and loads the weather for a city from `wttr.in`.
+2. Copies the page text (Ctrl+A, Ctrl+C).
+3. Opens Excel: a new workbook, or today's report if it already exists.
+4. Adds a row: date and time | weather data | a short comment (e.g. "Carry an umbrella").
+5. Saves the workbook as `reports/daily_report_YYYY-MM-DD.xlsx`.
+6. Saves a screenshot of the sheet in `screenshots/`.
+
+**Requirements:** Windows, Microsoft Edge and Microsoft Excel.
+
+```bash
+cd daily_report-bot
+pip install pyautogui pyperclip pygetwindow pillow
+python daily_report_bot.py                          # default city: London
+python daily_report_bot.py --city Chennai --keep-open
+```
+
+| Option | Meaning |
+|--------|---------|
+| `--city` | City for the weather lookup (default `London`) |
+| `--keep-open` | Leave Excel open when finished |
+
+> Do not touch the mouse or keyboard while the bot runs. To stop it, move the mouse into any corner of the screen. If a step fails, a screenshot of the screen is saved as `screenshots/error_<timestamp>.png`.
+
+## Day 4 – FastAPI app
+
+`assignment4_fast_api.py` and `assignment4_fastapi_main.py` contain the same app.
+
+```bash
+uvicorn assignment4_fast_api:app --reload
+```
+
+Then open <http://127.0.0.1:8000>, or the interactive docs at <http://127.0.0.1:8000/docs>.
+
+| Endpoint | Example | Response |
+|----------|---------|----------|
+| `GET /` | `/` | `{"message": "Welcome to my first FastAPI app!"}` |
+| `GET /greet/{name}` | `/greet/Sri` | `{"message": "Hello, Sri! Nice to meet you."}` |
+| `GET /add?a=&b=` | `/add?a=5&b=3` | `{"a": 5, "b": 3, "sum": 8}` |
+
+## Day 4 – Student Grade Manager (Streamlit)
+
+The Day 2 Grade Manager as a web page, using the same grade scale.
+
+```bash
+streamlit run assignment4_grade_app.py
+```
+
+- Enter a name and a mark (0–100) and click **Add**.
+- Students are shown in a table, with the average, highest and lowest marks beside it.
+- **Clear All Students** removes all records.
